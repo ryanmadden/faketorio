@@ -1,0 +1,105 @@
+import type { BurnerInserter, GameState, ItemType, StoneFurnace } from '../types';
+import { INSERTER_COOLDOWN_TICKS } from './constants';
+import { pushAlert } from './alerts';
+import {
+  getBackPosition,
+  getEntityAt,
+  getFrontPosition,
+  maybeRefuelBurner,
+  takeAnyFromChest,
+  tryInsertIntoEntity,
+} from './helpers';
+
+function takeFromFurnace(furnace: StoneFurnace): ItemType | null {
+  if ((furnace.output.iron_plate ?? 0) > 0) {
+    furnace.output.iron_plate = (furnace.output.iron_plate ?? 0) - 1;
+    return 'iron_plate';
+  }
+
+  if ((furnace.output.stone_brick ?? 0) > 0) {
+    furnace.output.stone_brick = (furnace.output.stone_brick ?? 0) - 1;
+    return 'stone_brick';
+  }
+
+  return null;
+}
+
+function takeFromSource(state: GameState, x: number, y: number): ItemType | null {
+  const source = getEntityAt(state, x, y);
+  if (!source) return null;
+
+  if (source.type === 'transport_belt') {
+    const item = source.item;
+    source.item = null;
+    return item;
+  }
+
+  if (source.type === 'burner_mining_drill') {
+    const item = source.outputBuffer;
+    source.outputBuffer = null;
+    return item;
+  }
+
+  if (source.type === 'stone_furnace') {
+    return takeFromFurnace(source);
+  }
+
+  if (source.type === 'iron_chest') {
+    return takeAnyFromChest(source);
+  }
+
+  return null;
+}
+
+function putToTarget(state: GameState, x: number, y: number, item: ItemType): boolean {
+  const target = getEntityAt(state, x, y);
+  if (!target) return false;
+
+  if (target.type === 'transport_belt') {
+    if (target.item !== null) return false;
+    target.item = item;
+    return true;
+  }
+
+  return tryInsertIntoEntity(target, item);
+}
+
+export function tickInserter(state: GameState, inserter: BurnerInserter): void {
+  if (!maybeRefuelBurner(inserter)) {
+    if (!state.noFuelAlertedEntityIds.has(inserter.id)) {
+      state.noFuelAlertedEntityIds.add(inserter.id);
+      pushAlert(state, 'entity_no_fuel', 'Burner inserter has no fuel.', {
+        entityId: inserter.id,
+        pos: [inserter.x, inserter.y],
+      });
+    }
+    return;
+  }
+  state.noFuelAlertedEntityIds.delete(inserter.id);
+
+  if (inserter.cooldown > 0) {
+    inserter.cooldown -= 1;
+    return;
+  }
+
+  const sourcePos = getBackPosition(inserter);
+  const targetPos = getFrontPosition(inserter);
+
+  const item = takeFromSource(state, sourcePos.x, sourcePos.y);
+  if (!item) {
+    inserter.cooldown = INSERTER_COOLDOWN_TICKS;
+    return;
+  }
+
+  if (!putToTarget(state, targetPos.x, targetPos.y, item)) {
+    const source = getEntityAt(state, sourcePos.x, sourcePos.y);
+    if (source) {
+      if (source.type === 'transport_belt' && source.item === null) source.item = item;
+      if (source.type === 'burner_mining_drill' && source.outputBuffer === null) source.outputBuffer = item;
+      if (source.type === 'stone_furnace') source.output[item] = (source.output[item] ?? 0) + 1;
+      if (source.type === 'iron_chest') source.inventory[item] = (source.inventory[item] ?? 0) + 1;
+    }
+  }
+
+  inserter.cooldown = INSERTER_COOLDOWN_TICKS;
+}

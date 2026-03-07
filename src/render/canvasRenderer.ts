@@ -1,0 +1,197 @@
+import type { Entity, GameState } from '../core/types';
+import { WORLD_SIZE, directionDelta, entitySize } from '../core/types';
+
+function fillCell(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  cellSize: number,
+  color: string,
+): void {
+  ctx.fillStyle = color;
+  ctx.fillRect(x * cellSize, y * cellSize, cellSize, cellSize);
+}
+
+function drawDirectionMark(
+  ctx: CanvasRenderingContext2D,
+  entity: Entity,
+  cellSize: number,
+  color: string,
+): void {
+  const cx = entity.x * cellSize + cellSize / 2;
+  const cy = entity.y * cellSize + cellSize / 2;
+  const d = directionDelta(entity.direction);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = Math.max(1, cellSize * 0.12);
+  ctx.beginPath();
+  ctx.moveTo(cx, cy);
+  ctx.lineTo(cx + d.x * cellSize * 0.35, cy + d.y * cellSize * 0.35);
+  ctx.stroke();
+}
+
+function drawDrillOutputMarker(
+  ctx: CanvasRenderingContext2D,
+  entity: Extract<Entity, { type: 'burner_mining_drill' }>,
+  cellSize: number,
+  color: string,
+): void {
+  let markerX = entity.x;
+  let markerY = entity.y;
+
+  if (entity.direction === 'up') {
+    markerX = entity.x + 1;
+    markerY = entity.y;
+  } else if (entity.direction === 'right') {
+    markerX = entity.x + 1;
+    markerY = entity.y + 1;
+  } else if (entity.direction === 'down') {
+    markerX = entity.x;
+    markerY = entity.y + 1;
+  }
+
+  const d = directionDelta(entity.direction);
+  const cx = markerX * cellSize + cellSize / 2;
+  const cy = markerY * cellSize + cellSize / 2;
+
+  ctx.strokeStyle = color;
+  ctx.lineWidth = Math.max(1, cellSize * 0.12);
+  ctx.beginPath();
+  ctx.moveTo(cx, cy);
+  ctx.lineTo(cx + d.x * cellSize * 0.45, cy + d.y * cellSize * 0.45);
+  ctx.stroke();
+}
+
+function drawNoFuelMarker(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+): void {
+  const markerSize = Math.max(3, Math.min(width, height) * 0.25);
+  ctx.fillStyle = '#d94a4a';
+  ctx.fillRect(x + width - markerSize - 1, y + 1, markerSize, markerSize);
+}
+
+function drawEntity(ctx: CanvasRenderingContext2D, entity: Entity, cellSize: number): void {
+  const size = entitySize(entity.type);
+  const entityW = cellSize * size.width;
+  const entityH = cellSize * size.height;
+
+  if (entity.type === 'transport_belt') {
+    fillCell(ctx, entity.x, entity.y, cellSize, '#8b7f50');
+    drawDirectionMark(ctx, entity, cellSize, '#1f1a0f');
+    if (entity.item) {
+      const itemSize = cellSize * 0.5;
+      ctx.fillStyle = itemColor(entity.item);
+      ctx.fillRect(entity.x * cellSize + cellSize * 0.25, entity.y * cellSize + cellSize * 0.25, itemSize, itemSize);
+    }
+    return;
+  }
+
+  if (entity.type === 'burner_mining_drill') {
+    ctx.fillStyle = '#5e6b2f';
+    ctx.fillRect(entity.x * cellSize, entity.y * cellSize, entityW, entityH);
+    drawDrillOutputMarker(ctx, entity, cellSize, '#0f1306');
+    if (entity.fuel === 0 && entity.fuelRemaining === 0) {
+      drawNoFuelMarker(ctx, entity.x * cellSize, entity.y * cellSize, entityW, entityH);
+    }
+    if (entity.outputBuffer) {
+      const itemSize = cellSize * 0.4;
+      ctx.fillStyle = itemColor(entity.outputBuffer);
+      ctx.fillRect(entity.x * cellSize + cellSize * 0.1, entity.y * cellSize + cellSize * 0.1, itemSize, itemSize);
+    }
+    return;
+  }
+
+  if (entity.type === 'stone_furnace') {
+    ctx.fillStyle = '#6f6f6f';
+    ctx.fillRect(entity.x * cellSize, entity.y * cellSize, entityW, entityH);
+    if (entity.fuel === 0 && entity.fuelRemaining === 0) {
+      drawNoFuelMarker(ctx, entity.x * cellSize, entity.y * cellSize, entityW, entityH);
+    }
+    if (entity.activeRecipe) {
+      const hotSize = Math.min(entityW, entityH) * 0.4;
+      ctx.fillStyle = '#f8b35d';
+      ctx.fillRect(entity.x * cellSize + entityW * 0.3, entity.y * cellSize + entityH * 0.3, hotSize, hotSize);
+    }
+    return;
+  }
+
+  if (entity.type === 'iron_chest') {
+    fillCell(ctx, entity.x, entity.y, cellSize, '#4f5966');
+    return;
+  }
+
+  fillCell(ctx, entity.x, entity.y, cellSize, '#8a4d27');
+  drawDirectionMark(ctx, entity, cellSize, '#2e1608');
+  if (entity.type === 'burner_inserter' && entity.fuel === 0 && entity.fuelRemaining === 0) {
+    drawNoFuelMarker(ctx, entity.x * cellSize, entity.y * cellSize, cellSize, cellSize);
+  }
+}
+
+function itemColor(item: string): string {
+  if (item === 'coal') return '#232323';
+  if (item === 'iron_ore') return '#8d6a58';
+  if (item === 'stone') return '#aaaaaa';
+  if (item === 'iron_plate') return '#c8c8cd';
+  return '#d0b090';
+}
+
+export class CanvasRenderer {
+  private readonly canvas: HTMLCanvasElement;
+  private readonly ctx: CanvasRenderingContext2D;
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.canvas = canvas;
+
+    const maybeCtx = this.canvas.getContext('2d');
+    if (!maybeCtx) {
+      throw new Error('Unable to get canvas context.');
+    }
+
+    this.ctx = maybeCtx;
+  }
+
+  resize(cssSize: number): void {
+    const dpr = window.devicePixelRatio || 1;
+    this.canvas.style.width = `${cssSize}px`;
+    this.canvas.style.height = `${cssSize}px`;
+    this.canvas.width = Math.max(1, Math.floor(cssSize * dpr));
+    this.canvas.height = Math.max(1, Math.floor(cssSize * dpr));
+  }
+
+  render(state: GameState): void {
+    const ctx = this.ctx;
+    const cellSize = this.canvas.width / WORLD_SIZE;
+    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+
+    for (let y = 0; y < WORLD_SIZE; y += 1) {
+      for (let x = 0; x < WORLD_SIZE; x += 1) {
+        fillCell(ctx, x, y, cellSize, state.world.tiles[y][x] === 'water' ? '#355f7a' : '#3c4e2f');
+        const node = state.world.resources[y][x];
+        if (!node || node.amount <= 0) continue;
+
+        if (node.type === 'coal') fillCell(ctx, x, y, cellSize, '#1d1d1d');
+        if (node.type === 'stone') fillCell(ctx, x, y, cellSize, '#b8a27e');
+        if (node.type === 'iron') fillCell(ctx, x, y, cellSize, '#7e8893');
+      }
+    }
+
+    const seen = new Set<number>();
+    for (const entity of state.world.entities.values()) {
+      if (seen.has(entity.id)) continue;
+      seen.add(entity.id);
+      drawEntity(ctx, entity, cellSize);
+    }
+
+    ctx.fillStyle = '#ffe36e';
+    const playerInset = cellSize * 0.12;
+    ctx.fillRect(
+      state.player.x * cellSize + playerInset,
+      state.player.y * cellSize + playerInset,
+      cellSize - playerInset * 2,
+      cellSize - playerInset * 2,
+    );
+  }
+}
