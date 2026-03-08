@@ -1,6 +1,6 @@
 import type { GameState, TransportBelt } from '../types';
 import { directionDelta, inBounds, key } from '../types';
-import { getEntityAt, tryInsertIntoEntity } from './helpers';
+import { getEntityAt } from './helpers';
 
 interface BeltMove {
   from: TransportBelt;
@@ -34,9 +34,8 @@ export function tickBelts(state: GameState, belts: TransportBelt[]): void {
       continue;
     }
 
-    if (tryInsertIntoEntity(dst, belt.item)) {
-      belt.item = null;
-    }
+    // Belts only transfer items to other belts. Moving items into entities
+    // requires inserters.
   }
 
   for (const move of moves) {

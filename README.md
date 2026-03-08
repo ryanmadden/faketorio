@@ -28,10 +28,18 @@ Minimal fake Factorio-style sandbox written in TypeScript for automated play exp
 ```bash
 npm install
 npm run dev
+npm run dev:agent
 ```
 
 Open the URL from Vite, then use browser devtools console to control the simulation.
 The world starts empty (no pre-placed machines). Player starts with `5` iron chests.
+
+Create a `.env` file (excluded from git) with:
+
+```bash
+OPENAI_API_KEY=...
+AGENT_SERVER_PORT=8787
+```
 
 ## Script Runner
 
@@ -51,6 +59,7 @@ Example:
 
 Supported `op` values:
 - `movePlayerTo`
+- `mineResource`
 - `placeEntity`
 - `removeEntity`
 - `insertItem`
@@ -58,11 +67,34 @@ Supported `op` values:
 - `wait`
 - `waitForIdle`
 
+## Agent Runner (OpenAI Agents SDK)
+
+- Use the Agent controls in the UI to set:
+  - OpenAI model id (free text)
+  - Time limit in seconds (`tickLimit = seconds * 10`)
+- Click `Run Agent` to auto-reset and start a run.
+- The browser simulation remains authoritative; the sidecar planner server (`npm run dev:agent`) returns action chunks.
+- Success condition is currently fixed to:
+  - `productionTotals.iron_plate >= 10`
+- Agent planning now uses a finish-plan barrier:
+  - action tools queue actions
+  - `finish_plan` blocks until queued actions execute in the browser
+  - `finish_plan` tool response includes structured same-chunk outcomes (`executed_success`, `executed_failed`, `not_executed` + reason/message)
+- Spatial planning uses:
+  - `getAreaTiles(x, y, w, h)` for precise water/occupied/resource coordinates
+- Each run writes one structured JSON log file to `runs/`, including:
+  - metadata and objective
+  - initial state
+  - event timeline
+  - periodic snapshots (every 50 ticks)
+  - final result/stop reason
+
 ## API
 
 All methods return `{ ok: boolean, error?: string }` (some return `value`).
 
 - `faketorio.movePlayerTo(x, y)`
+- `faketorio.mineResource(x, y)`
 - `faketorio.placeEntity(type, x, y, direction)`
 - `faketorio.removeEntity(x, y)`
 - `faketorio.insertItem(x, y, item, count)`
@@ -71,6 +103,9 @@ All methods return `{ ok: boolean, error?: string }` (some return `value`).
 - `faketorio.runActions(actions, { maxTicks?, stopOnError? })`
 - `faketorio.getAlerts(sinceTick)`
 - `faketorio.describeArea(x, y, w, h)`
+- `faketorio.getAreaTiles(x, y, w, h)`
+- `faketorio.getEntityPorts(filter?)`
+- `faketorio.getPortRules()`
 - `faketorio.getEntityGraph(filter?)`
 - `faketorio.getStatus()`
 - `faketorio.getGameState()`

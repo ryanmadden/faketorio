@@ -4,10 +4,13 @@ import type {
   Entity,
   EntityType,
   GameState,
+  ItemType,
   PlayerCommand,
   Position,
+  ResourceType,
 } from '../types';
 import { inBounds, key, occupiedTiles } from '../types';
+import { PLAYER_MINE_TICKS } from './constants';
 import { pushAlert } from './alerts';
 
 function isWalkableForPlayer(state: GameState, x: number, y: number): boolean {
@@ -69,11 +72,19 @@ function bfsPath(state: GameState, start: Position, goal: Position): Position[] 
 
 function canBuildAt(state: GameState, entityType: EntityType, x: number, y: number): boolean {
   const tiles = occupiedTiles(entityType, x, y);
+  let hasResourceForDrill = false;
   for (const tile of tiles) {
     if (!inBounds(tile.x, tile.y)) return false;
     if (state.world.tiles[tile.y][tile.x] === 'water') return false;
     if (state.world.entities.has(key(tile.x, tile.y))) return false;
+    if (entityType === 'burner_mining_drill') {
+      const node = state.world.resources[tile.y][tile.x];
+      if (node && node.amount > 0) {
+        hasResourceForDrill = true;
+      }
+    }
   }
+  if (entityType === 'burner_mining_drill' && !hasResourceForDrill) return false;
   return true;
 }
 
@@ -114,6 +125,42 @@ function findBestStandPosition(state: GameState, entityType: EntityType, x: numb
   if (!best) return null;
   state.player.walkPath = best.path;
   return best.tile;
+}
+
+function findBestMineStandPosition(state: GameState, x: number, y: number): Position | null {
+  if (!inBounds(x, y)) return null;
+  const node = state.world.resources[y][x];
+  if (!node || node.amount <= 0) return null;
+
+  const candidates: Position[] = [];
+  for (let yy = 0; yy < state.world.tiles.length; yy += 1) {
+    for (let xx = 0; xx < state.world.tiles[0].length; xx += 1) {
+      if (!isWalkableForPlayer(state, xx, yy)) continue;
+      if (Math.abs(xx - x) + Math.abs(yy - y) <= 1) {
+        candidates.push({ x: xx, y: yy });
+      }
+    }
+  }
+
+  let best: { tile: Position; path: Position[] } | null = null;
+  const start = { x: state.player.x, y: state.player.y };
+  for (const candidate of candidates) {
+    const path = bfsPath(state, start, candidate);
+    if (!path) continue;
+    if (!best || path.length < best.path.length) {
+      best = { tile: candidate, path };
+    }
+  }
+
+  if (!best) return null;
+  state.player.walkPath = best.path;
+  return best.tile;
+}
+
+function resourceToItem(type: ResourceType): ItemType {
+  if (type === 'coal') return 'coal';
+  if (type === 'stone') return 'stone';
+  return 'iron_ore';
 }
 
 function createEntity(type: EntityType, id: number, x: number, y: number, direction: Direction): Entity {
@@ -199,6 +246,20 @@ function startCommand(state: GameState, command: PlayerCommand): void {
   state.lastPlayerCommandError = null;
 
   if (command.type === 'move') {
+    if (state.world.entities.has(key(command.x, command.y))) {
+      state.lastPlayerCommandError = 'Cannot move to occupied tile.';
+      pushAlert(state, 'cannot_path', state.lastPlayerCommandError, { pos: [command.x, command.y] });
+      state.activePlayerCommand = null;
+      return;
+    }
+
+    if (state.world.tiles[command.y][command.x] === 'water') {
+      state.lastPlayerCommandError = 'Cannot move to water tile.';
+      pushAlert(state, 'cannot_path', state.lastPlayerCommandError, { pos: [command.x, command.y] });
+      state.activePlayerCommand = null;
+      return;
+    }
+
     const goal = { x: command.x, y: command.y };
     const start = { x: state.player.x, y: state.player.y };
     const path = bfsPath(state, start, goal);
@@ -211,6 +272,23 @@ function startCommand(state: GameState, command: PlayerCommand): void {
 
     state.player.walkPath = path;
     state.activePlayerCommand = command;
+    return;
+  }
+
+  if (command.type === 'mine') {
+    const stand = findBestMineStandPosition(state, command.x, command.y);
+    if (!stand) {
+      state.lastPlayerCommandError = 'Could not find valid mining position adjacent to resource tile.';
+      pushAlert(state, 'cannot_path', state.lastPlayerCommandError, { pos: [command.x, command.y] });
+      state.activePlayerCommand = null;
+      return;
+    }
+    state.activePlayerCommand = {
+      ...command,
+      standX: stand.x,
+      standY: stand.y,
+      ticksRemaining: PLAYER_MINE_TICKS,
+    } as ActivePlayerCommand;
     return;
   }
 
@@ -237,6 +315,29 @@ function finalizeIfReady(state: GameState): void {
     if (state.player.x === cmd.x && state.player.y === cmd.y) {
       state.activePlayerCommand = null;
     }
+    return;
+  }
+
+  if (cmd.type === 'mine') {
+    if (state.player.x !== cmd.standX || state.player.y !== cmd.standY) return;
+    const node = inBounds(cmd.x, cmd.y) ? state.world.resources[cmd.y][cmd.x] : null;
+    if (!node || node.amount <= 0) {
+      state.lastPlayerCommandError = 'No resource available to mine at target tile.';
+      pushAlert(state, 'resource_depleted', state.lastPlayerCommandError, { pos: [cmd.x, cmd.y] });
+      state.activePlayerCommand = null;
+      return;
+    }
+    cmd.ticksRemaining -= 1;
+    if (cmd.ticksRemaining > 0) return;
+    node.amount -= 1;
+    const item = resourceToItem(node.type);
+    state.player.inventory[item] = (state.player.inventory[item] ?? 0) + 1;
+    state.productionTotals[item] += 1;
+    if (node.amount <= 0) {
+      state.world.resources[cmd.y][cmd.x] = null;
+      pushAlert(state, 'resource_depleted', 'Resource patch tile depleted.', { pos: [cmd.x, cmd.y] });
+    }
+    state.activePlayerCommand = null;
     return;
   }
 

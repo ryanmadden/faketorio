@@ -52,7 +52,6 @@ function drawDrillOutputMarker(
   const d = directionDelta(entity.direction);
   const cx = markerX * cellSize + cellSize / 2;
   const cy = markerY * cellSize + cellSize / 2;
-
   ctx.strokeStyle = color;
   ctx.lineWidth = Math.max(1, cellSize * 0.12);
   ctx.beginPath();

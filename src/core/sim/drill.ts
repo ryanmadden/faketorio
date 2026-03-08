@@ -1,7 +1,7 @@
-import type { BurnerMiningDrill, GameState } from '../types';
-import { WORLD_SIZE } from '../types';
-import { DRILL_MINE_TICKS } from './constants';
-import { pushAlert } from './alerts';
+import type { BurnerMiningDrill, GameState } from "../types";
+import { WORLD_SIZE } from "../types";
+import { DRILL_MINE_TICKS } from "./constants";
+import { pushAlert } from "./alerts";
 import {
   consumeResourceUnderDrill,
   getEntityAt,
@@ -9,18 +9,24 @@ import {
   maybeRefuelBurner,
   drillMineItem,
   tryInsertIntoEntity,
-} from './helpers';
+} from "./helpers";
 
 function tryOutput(state: GameState, drill: BurnerMiningDrill): void {
   if (!drill.outputBuffer) return;
 
   const targetPos = getFrontPosition(drill);
-  if (targetPos.x < 0 || targetPos.y < 0 || targetPos.x >= WORLD_SIZE || targetPos.y >= WORLD_SIZE) return;
+  if (
+    targetPos.x < 0 ||
+    targetPos.y < 0 ||
+    targetPos.x >= WORLD_SIZE ||
+    targetPos.y >= WORLD_SIZE
+  )
+    return;
 
   const target = getEntityAt(state, targetPos.x, targetPos.y);
   if (!target) return;
 
-  if (target.type === 'transport_belt') {
+  if (target.type === "transport_belt") {
     if (target.item === null) {
       target.item = drill.outputBuffer;
       drill.outputBuffer = null;
@@ -39,7 +45,12 @@ export function tickDrill(state: GameState, drill: BurnerMiningDrill): void {
   if (drill.outputBuffer !== null) {
     if (!state.outputBlockedEntityIds.has(drill.id)) {
       state.outputBlockedEntityIds.add(drill.id);
-      pushAlert(state, 'output_blocked', 'Drill output is blocked.', { entityId: drill.id, pos: [drill.x, drill.y] });
+      pushAlert(
+        state,
+        "output_blocked",
+        "Drill output is blocked. Place a transport belt, furnace, or chest on the drill's output port.",
+        { entityId: drill.id, pos: [drill.x, drill.y] }
+      );
     }
   } else {
     state.outputBlockedEntityIds.delete(drill.id);
@@ -49,7 +60,7 @@ export function tickDrill(state: GameState, drill: BurnerMiningDrill): void {
   if (!maybeRefuelBurner(drill)) {
     if (!state.noFuelAlertedEntityIds.has(drill.id)) {
       state.noFuelAlertedEntityIds.add(drill.id);
-      pushAlert(state, 'entity_no_fuel', 'Burner mining drill has no fuel.', {
+      pushAlert(state, "entity_no_fuel", "Burner mining drill has no fuel.", {
         entityId: drill.id,
         pos: [drill.x, drill.y],
       });
@@ -67,17 +78,20 @@ export function tickDrill(state: GameState, drill: BurnerMiningDrill): void {
   drill.progress += 1;
   if (drill.progress < DRILL_MINE_TICKS) return;
 
-  if (!consumeResourceUnderDrill(state, drill)) {
+  if (!consumeResourceUnderDrill(state, minedItem.x, minedItem.y)) {
     drill.progress = 0;
     return;
   }
 
-  if (state.world.resources[drill.y][drill.x] === null) {
-    pushAlert(state, 'resource_depleted', 'Resource patch tile depleted.', { entityId: drill.id, pos: [drill.x, drill.y] });
+  if (state.world.resources[minedItem.y][minedItem.x] === null) {
+    pushAlert(state, "resource_depleted", "Resource patch tile depleted.", {
+      entityId: drill.id,
+      pos: [drill.x, drill.y],
+    });
   }
 
-  drill.outputBuffer = minedItem;
-  state.productionTotals[minedItem] += 1;
+  drill.outputBuffer = minedItem.item;
+  state.productionTotals[minedItem.item] += 1;
   drill.progress = 0;
 
   tryOutput(state, drill);

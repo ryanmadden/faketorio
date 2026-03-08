@@ -122,6 +122,11 @@ export type PlayerCommand =
       x: number;
       y: number;
       direction: Direction;
+    }
+  | {
+      type: 'mine';
+      x: number;
+      y: number;
     };
 
 export type ActivePlayerCommand =
@@ -138,6 +143,14 @@ export type ActivePlayerCommand =
       direction: Direction;
       standX: number;
       standY: number;
+    }
+  | {
+      type: 'mine';
+      x: number;
+      y: number;
+      standX: number;
+      standY: number;
+      ticksRemaining: number;
     };
 
 export type AlertKind =

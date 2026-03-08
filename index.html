@@ -13,21 +13,29 @@
         background: #1f2523;
         color: #d9e1df;
         font-family: monospace;
+        overflow: hidden;
       }
 
       #app {
         display: grid;
-        grid-template-rows: auto auto 1fr;
-        height: 100%;
+        grid-template-rows: auto auto minmax(0, 1fr) auto;
+        height: 100vh;
       }
 
       .toolbar {
-        display: flex;
-        flex-wrap: wrap;
+        display: grid;
+        grid-template-rows: auto auto;
         gap: 8px;
         padding: 8px;
         background: #141917;
         border-bottom: 1px solid #2d3632;
+      }
+
+      .toolbar-main {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: center;
       }
 
       button {
@@ -49,6 +57,7 @@
         align-items: flex-start;
         gap: 10px;
         padding: 8px;
+        min-height: 0;
       }
 
       .script-panel {
@@ -58,6 +67,10 @@
         padding: 8px;
         border-bottom: 1px solid #2d3632;
         background: #18201d;
+      }
+
+      .script-panel.hidden {
+        display: none;
       }
 
       textarea {
@@ -77,6 +90,35 @@
         display: flex;
         gap: 8px;
         align-items: center;
+      }
+
+      .agent-controls {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: center;
+        margin-left: 0;
+      }
+
+      .agent-controls label {
+        display: inline-flex;
+        gap: 6px;
+        align-items: center;
+      }
+
+      .agent-controls input {
+        width: 160px;
+        background: #101513;
+        color: #d9e1df;
+        border: 1px solid #2d3632;
+        font-family: monospace;
+        font-size: 12px;
+        padding: 6px 8px;
+        box-sizing: border-box;
+      }
+
+      .agent-controls input[type='number'] {
+        width: 72px;
       }
 
       canvas {
@@ -115,6 +157,10 @@
         display: grid;
         grid-template-columns: 1fr 1fr;
         gap: 8px;
+        min-height: 30px;
+        height: clamp(30px, 12vh, 100px);
+        max-height: 100px;
+        overflow: hidden;
       }
 
       .log-panel {
@@ -123,10 +169,16 @@
         padding: 8px;
         box-sizing: border-box;
         font-size: 12px;
+        min-height: 30px;
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
       }
 
       .alerts-list {
-        max-height: 160px;
+        min-height: 30px;
+        flex: 1;
+        max-height: none;
         overflow-y: auto;
         display: grid;
         gap: 4px;
@@ -140,7 +192,9 @@
       }
 
       .actions-list {
-        max-height: 160px;
+        min-height: 30px;
+        flex: 1;
+        max-height: none;
         overflow-y: auto;
         display: grid;
         gap: 4px;
@@ -172,12 +226,21 @@
   <body>
     <div id="app">
       <div class="toolbar">
-        <button id="start-btn">Start</button>
-        <button id="pause-btn">Pause</button>
-        <button id="reset-btn">Reset</button>
-        <span id="hud"></span>
+        <div class="toolbar-main">
+          <button id="start-btn">Start</button>
+          <button id="pause-btn">Pause</button>
+          <button id="reset-btn">Reset</button>
+          <button id="toggle-script-editor-btn">Script Editor</button>
+          <span id="hud"></span>
+        </div>
+        <div class="agent-controls">
+          <label>Model <input id="agent-model-input" type="text" value="gpt-4.1-mini" /></label>
+          <label>Seconds <input id="agent-seconds-input" type="number" min="1" step="1" value="60" /></label>
+          <button id="run-agent-btn">Run Agent</button>
+          <span id="agent-status"></span>
+        </div>
       </div>
-      <div class="script-panel">
+      <div id="script-panel" class="script-panel hidden">
         <textarea id="script-input">[
   { "op": "placeEntity", "type": "burner_mining_drill", "x": 12, "y": 26, "direction": "right" },
   { "op": "placeEntity", "type": "burner_mining_drill", "x": 31, "y": 35, "direction": "left" },

@@ -9,23 +9,43 @@ import type {
   ItemType,
   PlaceableItemType,
   Player,
-} from '../types';
-import { inBounds, key, occupiedTiles } from '../types';
-import { getBackPosition, getFrontPosition, takeSpecificFromChest } from '../sim/helpers';
-import { getAlertsSince } from '../sim/alerts';
-import { TICKS_PER_SECOND } from '../sim/constants';
-import { tick } from '../sim/tick';
-import { isPlayerBusy } from '../sim/player';
+} from "../types";
+import { inBounds, key, occupiedTiles } from "../types";
+import {
+  getBackPosition,
+  getFrontPosition,
+  takeSpecificFromChest,
+} from "../sim/helpers";
+import { getAlertsSince } from "../sim/alerts";
+import { TICKS_PER_SECOND } from "../sim/constants";
+import { tick } from "../sim/tick";
+import { isPlayerBusy } from "../sim/player";
+import {
+  defaultPortRulesText,
+  getEntityPorts as getPortsForEntity,
+} from "../ports";
 
-function hasItem(player: Player, item: ItemType | PlaceableItemType, count: number): boolean {
+function hasItem(
+  player: Player,
+  item: ItemType | PlaceableItemType,
+  count: number
+): boolean {
   return (player.inventory[item] ?? 0) >= count;
 }
 
-function removeItem(player: Player, item: ItemType | PlaceableItemType, count: number): void {
+function removeItem(
+  player: Player,
+  item: ItemType | PlaceableItemType,
+  count: number
+): void {
   player.inventory[item] = (player.inventory[item] ?? 0) - count;
 }
 
-function addItem(player: Player, item: ItemType | PlaceableItemType, count: number): void {
+function addItem(
+  player: Player,
+  item: ItemType | PlaceableItemType,
+  count: number
+): void {
   player.inventory[item] = (player.inventory[item] ?? 0) + count;
 }
 
@@ -42,23 +62,57 @@ function uniqueEntities(state: GameState): Entity[] {
 
 export interface PlayerApi {
   movePlayerTo: (x: number, y: number) => ApiResult;
-  placeEntity: (type: EntityType, x: number, y: number, direction: Direction) => ApiResult;
+  mineResource: (x: number, y: number) => ApiResult;
+  rotateEntity: (x: number, y: number, direction: Direction) => ApiResult;
+  placeEntity: (
+    type: EntityType,
+    x: number,
+    y: number,
+    direction: Direction
+  ) => ApiResult;
   removeEntity: (x: number, y: number) => ApiResult;
-  insertItem: (x: number, y: number, item: ItemType, count: number) => ApiResult;
-  extractItem: (x: number, y: number, item: ItemType, count: number) => ApiResult<number>;
+  insertItem: (
+    x: number,
+    y: number,
+    item: ItemType,
+    count: number
+  ) => ApiResult;
+  extractItem: (
+    x: number,
+    y: number,
+    item: ItemType,
+    count: number
+  ) => ApiResult<number>;
   step: (ticks: number) => ApiResult<{ tick: number }>;
   runActions: (
     actions: PlayerAction[],
-    options?: { maxTicks?: number; stopOnError?: boolean },
+    options?: { maxTicks?: number; stopOnError?: boolean }
   ) => ApiResult<{
     tickStart: number;
     tickEnd: number;
     actionResults: ApiResult<unknown>[];
-    stoppedReason: 'all_done' | 'failed' | 'max_ticks';
+    stoppedReason: "all_done" | "failed" | "max_ticks";
     lastError?: string;
   }>;
   getAlerts: (sinceTick: number) => ApiResult<{ alerts: Alert[] }>;
-  describeArea: (x: number, y: number, w: number, h: number) => ApiResult<unknown>;
+  inspectEntity: (x: number, y: number) => ApiResult<unknown>;
+  describeArea: (
+    x: number,
+    y: number,
+    w: number,
+    h: number
+  ) => ApiResult<unknown>;
+  getAreaTiles: (
+    x: number,
+    y: number,
+    w: number,
+    h: number
+  ) => ApiResult<unknown>;
+  getEntityPorts: (filter?: {
+    area?: { x: number; y: number; w: number; h: number };
+    types?: EntityType[];
+  }) => ApiResult<unknown>;
+  getPortRules: () => ApiResult<{ lines: string[] }>;
   getEntityGraph: (filter?: {
     area?: { x: number; y: number; w: number; h: number };
     types?: EntityType[];
@@ -68,42 +122,99 @@ export interface PlayerApi {
 }
 
 export type PlayerAction =
-  | { op: 'movePlayerTo'; x: number; y: number }
-  | { op: 'placeEntity'; type: EntityType; x: number; y: number; direction: Direction }
-  | { op: 'removeEntity'; x: number; y: number }
-  | { op: 'insertItem'; x: number; y: number; item: ItemType; count: number }
-  | { op: 'extractItem'; x: number; y: number; item: ItemType; count: number };
+  | { op: "movePlayerTo"; x: number; y: number }
+  | { op: "mineResource"; x: number; y: number }
+  | { op: "rotateEntity"; x: number; y: number; direction: Direction }
+  | {
+      op: "placeEntity";
+      type: EntityType;
+      x: number;
+      y: number;
+      direction: Direction;
+    }
+  | { op: "removeEntity"; x: number; y: number }
+  | { op: "insertItem"; x: number; y: number; item: ItemType; count: number }
+  | { op: "extractItem"; x: number; y: number; item: ItemType; count: number };
 
 function areaContains(
   area: { x: number; y: number; w: number; h: number },
   x: number,
-  y: number,
+  y: number
 ): boolean {
-  return x >= area.x && y >= area.y && x < area.x + area.w && y < area.y + area.h;
+  return (
+    x >= area.x && y >= area.y && x < area.x + area.w && y < area.y + area.h
+  );
 }
 
 export function createPlayerApi(state: GameState): PlayerApi {
   return {
     movePlayerTo(x, y) {
-      if (!inBounds(x, y)) return { ok: false, error: 'Out of bounds.' };
-      state.playerCommands.push({ type: 'move', x, y });
+      if (!inBounds(x, y)) return { ok: false, error: "Out of bounds." };
+      state.playerCommands.push({ type: "move", x, y });
+      return { ok: true };
+    },
+
+    mineResource(x, y) {
+      if (!inBounds(x, y)) return { ok: false, error: "Out of bounds." };
+      const node = state.world.resources[y][x];
+      if (!node || node.amount <= 0)
+        return { ok: false, error: "No resource at target tile." };
+      state.playerCommands.push({ type: "mine", x, y });
+      return { ok: true };
+    },
+
+    rotateEntity(x, y, direction) {
+      if (!inBounds(x, y)) return { ok: false, error: "Out of bounds." };
+      const entity = state.world.entities.get(key(x, y));
+      if (!entity) return { ok: false, error: "No entity at tile." };
+      entity.direction = direction;
       return { ok: true };
     },
 
     placeEntity(type, x, y, direction) {
-      if (!hasItem(state.player, type, 1)) return { ok: false, error: `Missing inventory item: ${type}.` };
+      if (!hasItem(state.player, type, 1))
+        return { ok: false, error: `Missing inventory item: ${type}.` };
       const tiles = occupiedTiles(type, x, y);
+      let hasResourceForDrill = false;
       for (const tile of tiles) {
-        if (!inBounds(tile.x, tile.y)) return { ok: false, error: 'Out of bounds.' };
+        if (!inBounds(tile.x, tile.y))
+          return { ok: false, error: "Out of bounds." };
+        if (state.world.tiles[tile.y][tile.x] === "water") {
+          return {
+            ok: false,
+            error: `Cannot place on water at (${tile.x},${tile.y}).`,
+          };
+        }
+        if (state.world.entities.has(key(tile.x, tile.y))) {
+          return {
+            ok: false,
+            error: `Tile occupied at (${tile.x},${tile.y}).`,
+          };
+        }
+        if (type === "burner_mining_drill") {
+          const node = state.world.resources[tile.y][tile.x];
+          if (node && node.amount > 0) {
+            hasResourceForDrill = true;
+          }
+        }
       }
-      state.playerCommands.push({ type: 'place', entityType: type, x, y, direction });
+      if (type === "burner_mining_drill" && !hasResourceForDrill) {
+        return { ok: false, error: "Drills can only be built on resources." };
+      }
+      state.playerCommands.push({
+        type: "place",
+        entityType: type,
+        x,
+        y,
+        direction,
+      });
       return { ok: true };
     },
 
     removeEntity(x, y) {
       const k = key(x, y);
       const entity = state.world.entities.get(k);
-      if (!entity) return { ok: false, error: 'No entity at tile.' };
+      if (!entity) return { ok: false, error: "No entity at tile." };
 
       const tiles = occupiedTiles(entity.type, entity.x, entity.y);
       for (const tile of tiles) {
@@ -111,28 +222,31 @@ export function createPlayerApi(state: GameState): PlayerApi {
       }
       addItem(state.player, entity.type, 1);
 
-      if (entity.type === 'transport_belt' && entity.item) {
+      if (entity.type === "transport_belt" && entity.item) {
         addItem(state.player, entity.item, 1);
       }
-      if (entity.type === 'burner_mining_drill') {
-        if (entity.fuel > 0) addItem(state.player, 'coal', entity.fuel);
+      if (entity.type === "burner_mining_drill") {
+        if (entity.fuel > 0) addItem(state.player, "coal", entity.fuel);
         if (entity.outputBuffer) addItem(state.player, entity.outputBuffer, 1);
       }
-      if (entity.type === 'burner_inserter' && entity.fuel > 0) {
-        addItem(state.player, 'coal', entity.fuel);
+      if (entity.type === "burner_inserter" && entity.fuel > 0) {
+        addItem(state.player, "coal", entity.fuel);
       }
-      if (entity.type === 'stone_furnace') {
-        if (entity.fuel > 0) addItem(state.player, 'coal', entity.fuel);
+      if (entity.type === "stone_furnace") {
+        if (entity.fuel > 0) addItem(state.player, "coal", entity.fuel);
         for (const [item, count] of Object.entries(entity.input)) {
-          if (count && count > 0) addItem(state.player, item as ItemType, count);
+          if (count && count > 0)
+            addItem(state.player, item as ItemType, count);
         }
         for (const [item, count] of Object.entries(entity.output)) {
-          if (count && count > 0) addItem(state.player, item as ItemType, count);
+          if (count && count > 0)
+            addItem(state.player, item as ItemType, count);
         }
       }
-      if (entity.type === 'iron_chest') {
+      if (entity.type === "iron_chest") {
         for (const [item, count] of Object.entries(entity.inventory)) {
-          if (count && count > 0) addItem(state.player, item as ItemType, count);
+          if (count && count > 0)
+            addItem(state.player, item as ItemType, count);
         }
       }
 
@@ -140,51 +254,59 @@ export function createPlayerApi(state: GameState): PlayerApi {
     },
 
     insertItem(x, y, item, count) {
-      if (count <= 0) return { ok: false, error: 'Count must be positive.' };
-      if (!hasItem(state.player, item, count)) return { ok: false, error: 'Insufficient player inventory.' };
+      if (count <= 0) return { ok: false, error: "Count must be positive." };
+      if (!hasItem(state.player, item, count))
+        return { ok: false, error: `No ${item} in inventory.` };
 
       const entity = state.world.entities.get(key(x, y));
-      if (!entity) return { ok: false, error: 'No entity at tile.' };
+      if (!entity) return { ok: false, error: "No entity at tile." };
 
       let inserted = 0;
-      if (entity.type === 'transport_belt') {
-        if (count > 1) return { ok: false, error: 'Belts accept one item at a time.' };
-        if (entity.item !== null) return { ok: false, error: 'Belt tile is occupied.' };
+      if (entity.type === "transport_belt") {
+        if (count > 1)
+          return { ok: false, error: "Belts accept one item at a time." };
+        if (entity.item !== null)
+          return { ok: false, error: "Belt tile is occupied." };
         entity.item = item;
         inserted = 1;
       }
 
-      if (entity.type === 'burner_mining_drill') {
-        if (item !== 'coal') return { ok: false, error: 'Drill accepts only coal directly.' };
+      if (entity.type === "burner_mining_drill") {
+        if (item !== "coal")
+          return { ok: false, error: "Drill accepts only coal directly." };
         entity.fuel += count;
         inserted = count;
       }
 
-      if (entity.type === 'burner_inserter') {
-        if (item !== 'coal') return { ok: false, error: 'Inserter accepts only coal directly.' };
+      if (entity.type === "burner_inserter") {
+        if (item !== "coal")
+          return { ok: false, error: "Inserter accepts only coal directly." };
         entity.fuel += count;
         inserted = count;
       }
 
-      if (entity.type === 'stone_furnace') {
-        if (item === 'coal') {
+      if (entity.type === "stone_furnace") {
+        if (item === "coal") {
           entity.fuel += count;
           inserted = count;
-        } else if (item === 'iron_ore' || item === 'stone') {
+        } else if (item === "iron_ore" || item === "stone") {
           entity.input[item] = (entity.input[item] ?? 0) + count;
           inserted = count;
         } else {
-          return { ok: false, error: 'Furnace only accepts coal, iron_ore, or stone.' };
+          return {
+            ok: false,
+            error: "Furnace only accepts coal, iron_ore, or stone.",
+          };
         }
       }
 
-      if (entity.type === 'iron_chest') {
+      if (entity.type === "iron_chest") {
         entity.inventory[item] = (entity.inventory[item] ?? 0) + count;
         inserted = count;
       }
 
       if (inserted === 0) {
-        return { ok: false, error: 'Item could not be inserted.' };
+        return { ok: false, error: "Item could not be inserted." };
       }
 
       removeItem(state.player, item, inserted);
@@ -192,44 +314,45 @@ export function createPlayerApi(state: GameState): PlayerApi {
     },
 
     extractItem(x, y, item, count) {
-      if (count <= 0) return { ok: false, error: 'Count must be positive.' };
+      if (count <= 0) return { ok: false, error: "Count must be positive." };
 
       const entity = state.world.entities.get(key(x, y));
-      if (!entity) return { ok: false, error: 'No entity at tile.' };
+      if (!entity) return { ok: false, error: "No entity at tile." };
 
       let extracted = 0;
-      if (entity.type === 'transport_belt') {
+      if (entity.type === "transport_belt") {
         if (entity.item === item && count >= 1) {
           entity.item = null;
           extracted = 1;
         }
       }
 
-      if (entity.type === 'burner_mining_drill') {
+      if (entity.type === "burner_mining_drill") {
         if (entity.outputBuffer === item && count >= 1) {
           entity.outputBuffer = null;
           extracted = 1;
         }
       }
 
-      if (entity.type === 'stone_furnace') {
+      if (entity.type === "stone_furnace") {
         const available = entity.output[item] ?? 0;
         extracted = Math.min(available, count);
         if (extracted > 0) {
           entity.output[item] = available - extracted;
         }
       }
-      if (entity.type === 'iron_chest') {
+      if (entity.type === "iron_chest") {
         extracted = takeSpecificFromChest(entity, item, count);
       }
 
-      if (extracted === 0) return { ok: false, error: 'No matching item to extract.' };
+      if (extracted === 0)
+        return { ok: false, error: "No matching item to extract." };
       addItem(state.player, item, extracted);
       return { ok: true, value: extracted };
     },
 
     step(ticks) {
-      if (ticks <= 0) return { ok: false, error: 'ticks must be positive.' };
+      if (ticks <= 0) return { ok: false, error: "ticks must be positive." };
       const n = Math.floor(ticks);
       for (let i = 0; i < n; i += 1) {
         tick(state);
@@ -246,28 +369,47 @@ export function createPlayerApi(state: GameState): PlayerApi {
 
       for (const action of actions) {
         let result: ApiResult<unknown>;
-        if (action.op === 'movePlayerTo') {
+        if (action.op === "movePlayerTo") {
           result = this.movePlayerTo(action.x, action.y);
-        } else if (action.op === 'placeEntity') {
-          result = this.placeEntity(action.type, action.x, action.y, action.direction);
-        } else if (action.op === 'removeEntity') {
+        } else if (action.op === "mineResource") {
+          result = this.mineResource(action.x, action.y);
+        } else if (action.op === "rotateEntity") {
+          result = this.rotateEntity(action.x, action.y, action.direction);
+        } else if (action.op === "placeEntity") {
+          result = this.placeEntity(
+            action.type,
+            action.x,
+            action.y,
+            action.direction
+          );
+        } else if (action.op === "removeEntity") {
           result = this.removeEntity(action.x, action.y);
-        } else if (action.op === 'insertItem') {
-          result = this.insertItem(action.x, action.y, action.item, action.count);
+        } else if (action.op === "insertItem") {
+          result = this.insertItem(
+            action.x,
+            action.y,
+            action.item,
+            action.count
+          );
         } else {
-          result = this.extractItem(action.x, action.y, action.item, action.count);
+          result = this.extractItem(
+            action.x,
+            action.y,
+            action.item,
+            action.count
+          );
         }
 
         actionResults.push(result);
         if (!result.ok && stopOnError) {
           return {
             ok: false,
-            error: result.error ?? 'action failed',
+            error: result.error ?? "action failed",
             value: {
               tickStart,
               tickEnd: state.tick,
               actionResults,
-              stoppedReason: 'failed',
+              stoppedReason: "failed",
               lastError: result.error,
             },
           };
@@ -284,8 +426,9 @@ export function createPlayerApi(state: GameState): PlayerApi {
               tickStart,
               tickEnd: state.tick,
               actionResults,
-              stoppedReason: 'max_ticks',
-              lastError: 'maxTicks reached while processing queued player actions',
+              stoppedReason: "max_ticks",
+              lastError:
+                "maxTicks reached while processing queued player actions",
             },
           };
         }
@@ -298,7 +441,7 @@ export function createPlayerApi(state: GameState): PlayerApi {
               tickStart,
               tickEnd: state.tick,
               actionResults,
-              stoppedReason: 'failed',
+              stoppedReason: "failed",
               lastError: state.lastPlayerCommandError,
             },
           };
@@ -311,7 +454,7 @@ export function createPlayerApi(state: GameState): PlayerApi {
           tickStart,
           tickEnd: state.tick,
           actionResults,
-          stoppedReason: 'all_done',
+          stoppedReason: "all_done",
           lastError: state.lastPlayerCommandError ?? undefined,
         },
       };
@@ -321,18 +464,41 @@ export function createPlayerApi(state: GameState): PlayerApi {
       return { ok: true, value: { alerts: getAlertsSince(state, sinceTick) } };
     },
 
+    inspectEntity(x, y) {
+      if (!inBounds(x, y)) return { ok: false, error: "Out of bounds." };
+      const entity = state.world.entities.get(key(x, y));
+      if (!entity) return { ok: false, error: "No entity at tile." };
+      return {
+        ok: true,
+        value: {
+          tick: state.tick,
+          entity: structuredClone(entity),
+          ports: getPortsForEntity(entity),
+        },
+      };
+    },
+
     describeArea(x, y, w, h) {
       const area = { x, y, w, h };
-      if (w <= 0 || h <= 0) return { ok: false, error: 'w and h must be positive.' };
+      if (w <= 0 || h <= 0)
+        return { ok: false, error: "w and h must be positive." };
 
       const counts: Record<string, number> = {};
-      const entities: Array<{ id: number; type: EntityType; x: number; y: number; dir: Direction }> = [];
+      const entities: Array<{
+        id: number;
+        type: EntityType;
+        x: number;
+        y: number;
+        dir: Direction;
+        ports: unknown;
+      }> = [];
       const seen = new Set<number>();
 
       for (let yy = y; yy < y + h; yy += 1) {
         for (let xx = x; xx < x + w; xx += 1) {
           if (!inBounds(xx, yy)) continue;
-          counts[state.world.tiles[yy][xx]] = (counts[state.world.tiles[yy][xx]] ?? 0) + 1;
+          counts[state.world.tiles[yy][xx]] =
+            (counts[state.world.tiles[yy][xx]] ?? 0) + 1;
           const resource = state.world.resources[yy][xx];
           if (resource) {
             counts[resource.type] = (counts[resource.type] ?? 0) + 1;
@@ -342,40 +508,151 @@ export function createPlayerApi(state: GameState): PlayerApi {
           if (seen.has(e.id)) continue;
           seen.add(e.id);
           counts[e.type] = (counts[e.type] ?? 0) + 1;
-          entities.push({ id: e.id, type: e.type, x: e.x, y: e.y, dir: e.direction });
+          entities.push({
+            id: e.id,
+            type: e.type,
+            x: e.x,
+            y: e.y,
+            dir: e.direction,
+            ports: getPortsForEntity(e),
+          });
         }
       }
 
       return { ok: true, value: { tick: state.tick, area, counts, entities } };
     },
 
+    getAreaTiles(x, y, w, h) {
+      const area = { x, y, w, h };
+      if (w <= 0 || h <= 0)
+        return { ok: false, error: "w and h must be positive." };
+
+      const water: Array<{ x: number; y: number }> = [];
+      const occupied: Array<{
+        x: number;
+        y: number;
+        entityId: number;
+        entityType: EntityType;
+      }> = [];
+      const resources: Array<{
+        x: number;
+        y: number;
+        type: "coal" | "stone" | "iron";
+        amount: number;
+      }> = [];
+
+      for (let yy = y; yy < y + h; yy += 1) {
+        for (let xx = x; xx < x + w; xx += 1) {
+          if (!inBounds(xx, yy)) continue;
+          if (state.world.tiles[yy][xx] === "water") {
+            water.push({ x: xx, y: yy });
+          }
+          const resource = state.world.resources[yy][xx];
+          if (resource) {
+            resources.push({
+              x: xx,
+              y: yy,
+              type: resource.type,
+              amount: resource.amount,
+            });
+          }
+          const entity = state.world.entities.get(key(xx, yy));
+          if (entity) {
+            occupied.push({
+              x: xx,
+              y: yy,
+              entityId: entity.id,
+              entityType: entity.type,
+            });
+          }
+        }
+      }
+
+      return {
+        ok: true,
+        value: { tick: state.tick, area, water, occupied, resources },
+      };
+    },
+
+    getEntityPorts(filter) {
+      const entities = uniqueEntities(state);
+      const rows: Array<{
+        id: number;
+        type: EntityType;
+        x: number;
+        y: number;
+        dir: Direction;
+        ports: unknown;
+      }> = [];
+      for (const entity of entities) {
+        if (filter?.types && !filter.types.includes(entity.type)) continue;
+        if (filter?.area && !areaContains(filter.area, entity.x, entity.y))
+          continue;
+        rows.push({
+          id: entity.id,
+          type: entity.type,
+          x: entity.x,
+          y: entity.y,
+          dir: entity.direction,
+          ports: getPortsForEntity(entity),
+        });
+      }
+      return { ok: true, value: { tick: state.tick, entities: rows } };
+    },
+
+    getPortRules() {
+      return { ok: true, value: { lines: defaultPortRulesText() } };
+    },
+
     getEntityGraph(filter) {
-      const nodes: Array<{ id: number; type: EntityType; pos: [number, number]; dir: Direction }> = [];
-      const edges: Array<{ from: number; to: number; kind: 'outputs_to' | 'inserts_into' | 'feeds' }> = [];
+      const nodes: Array<{
+        id: number;
+        type: EntityType;
+        pos: [number, number];
+        dir: Direction;
+      }> = [];
+      const edges: Array<{
+        from: number;
+        to: number;
+        kind: "outputs_to" | "inserts_into" | "feeds";
+      }> = [];
       const byId = new Map<number, Entity>();
       for (const entity of uniqueEntities(state)) {
         if (filter?.types && !filter.types.includes(entity.type)) continue;
-        if (filter?.area && !areaContains(filter.area, entity.x, entity.y)) continue;
+        if (filter?.area && !areaContains(filter.area, entity.x, entity.y))
+          continue;
         byId.set(entity.id, entity);
-        nodes.push({ id: entity.id, type: entity.type, pos: [entity.x, entity.y], dir: entity.direction });
+        nodes.push({
+          id: entity.id,
+          type: entity.type,
+          pos: [entity.x, entity.y],
+          dir: entity.direction,
+        });
       }
 
       for (const entity of byId.values()) {
         const front = getFrontPosition(entity);
         const target = state.world.entities.get(key(front.x, front.y));
-        if (entity.type === 'transport_belt' || entity.type === 'burner_mining_drill') {
+        if (
+          entity.type === "transport_belt" ||
+          entity.type === "burner_mining_drill"
+        ) {
           if (target && byId.has(target.id)) {
-            edges.push({ from: entity.id, to: target.id, kind: 'outputs_to' });
+            edges.push({ from: entity.id, to: target.id, kind: "outputs_to" });
           }
         }
-        if (entity.type === 'burner_inserter') {
+        if (entity.type === "burner_inserter") {
           const back = getBackPosition(entity);
           const source = state.world.entities.get(key(back.x, back.y));
           if (target && byId.has(target.id)) {
-            edges.push({ from: entity.id, to: target.id, kind: 'inserts_into' });
+            edges.push({
+              from: entity.id,
+              to: target.id,
+              kind: "inserts_into",
+            });
           }
           if (source && target && byId.has(source.id) && byId.has(target.id)) {
-            edges.push({ from: source.id, to: target.id, kind: 'feeds' });
+            edges.push({ from: source.id, to: target.id, kind: "feeds" });
           }
         }
       }
@@ -391,7 +668,13 @@ export function createPlayerApi(state: GameState): PlayerApi {
         iron_plate: 0,
         stone_brick: 0,
       };
-      const items: ItemType[] = ['coal', 'stone', 'iron_ore', 'iron_plate', 'stone_brick'];
+      const items: ItemType[] = [
+        "coal",
+        "stone",
+        "iron_ore",
+        "iron_plate",
+        "stone_brick",
+      ];
       for (const item of items) {
         const arr = state.productionRecent[item];
         const sum = arr.reduce((a, b) => a + b, 0);
@@ -411,6 +694,7 @@ export function createPlayerApi(state: GameState): PlayerApi {
     },
 
     getGameState() {
+      const entityGraph = this.getEntityGraph();
       return {
         tick: state.tick,
         running: state.running,
@@ -419,14 +703,15 @@ export function createPlayerApi(state: GameState): PlayerApi {
           state.player.walkPath.length > 0 ||
           state.playerCommands.length > 0,
         player: structuredClone(state.player),
-        activePlayerCommand: structuredClone(state.activePlayerCommand as ActivePlayerCommand | null),
+        activePlayerCommand: structuredClone(
+          state.activePlayerCommand as ActivePlayerCommand | null
+        ),
         queuedPlayerCommands: state.playerCommands.length,
         lastPlayerCommandError: state.lastPlayerCommandError,
         world: {
-          tiles: state.world.tiles,
-          resources: state.world.resources,
           entities: uniqueEntities(state).map((e) => structuredClone(e)),
         },
+        entityGraph: entityGraph.ok ? entityGraph.value : null,
       };
     },
   };

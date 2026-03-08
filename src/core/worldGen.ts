@@ -5,32 +5,39 @@ import {
   type Player,
   type ResourceType,
   WORLD_SIZE,
-} from './types';
+} from "./types";
 
 function makeGrid<T>(value: T): T[][] {
-  return Array.from({ length: WORLD_SIZE }, () => Array.from({ length: WORLD_SIZE }, () => value));
+  return Array.from({ length: WORLD_SIZE }, () =>
+    Array.from({ length: WORLD_SIZE }, () => value)
+  );
 }
 
-function addWaterPool(tiles: GameState['world']['tiles'], cx: number, cy: number, radius: number): void {
+function addWaterPool(
+  tiles: GameState["world"]["tiles"],
+  cx: number,
+  cy: number,
+  radius: number
+): void {
   for (let y = cy - radius; y <= cy + radius; y += 1) {
     for (let x = cx - radius; x <= cx + radius; x += 1) {
       if (x < 0 || y < 0 || x >= WORLD_SIZE || y >= WORLD_SIZE) continue;
       const dx = x - cx;
       const dy = y - cy;
       if (dx * dx + dy * dy <= radius * radius) {
-        tiles[y][x] = 'water';
+        tiles[y][x] = "water";
       }
     }
   }
 }
 
 function addResourcePatch(
-  resources: GameState['world']['resources'],
+  resources: GameState["world"]["resources"],
   cx: number,
   cy: number,
   radius: number,
   type: ResourceType,
-  amountPerTile: number,
+  amountPerTile: number
 ): void {
   for (let y = cy - radius; y <= cy + radius; y += 1) {
     for (let x = cx - radius; x <= cx + radius; x += 1) {
@@ -46,16 +53,16 @@ function addResourcePatch(
 
 function baseInventory(): Record<ItemType | PlaceableItemType, number> {
   return {
-    coal: 200,
+    coal: 50,
     stone: 0,
     iron_ore: 0,
     iron_plate: 0,
     stone_brick: 0,
-    stone_furnace: 12,
-    burner_mining_drill: 12,
-    transport_belt: 200,
-    burner_inserter: 40,
-    iron_chest: 5,
+    stone_furnace: 2,
+    burner_mining_drill: 4,
+    transport_belt: 100,
+    burner_inserter: 4,
+    iron_chest: 0,
   };
 }
 
@@ -69,17 +76,19 @@ export function createInitialPlayer(): Player {
 }
 
 export function createInitialState(): GameState {
-  const tiles = makeGrid<'dirt' | 'water'>('dirt');
-  const resources = makeGrid<null | { type: ResourceType; amount: number }>(null);
+  const tiles = makeGrid<"dirt" | "water">("dirt");
+  const resources = makeGrid<null | { type: ResourceType; amount: number }>(
+    null
+  );
 
   addWaterPool(tiles, 10, 10, 4);
   addWaterPool(tiles, 34, 12, 3);
   addWaterPool(tiles, 39, 38, 4);
   addWaterPool(tiles, 16, 40, 3);
 
-  addResourcePatch(resources, 12, 26, 5, 'coal', 300);
-  addResourcePatch(resources, 35, 16, 5, 'stone', 300);
-  addResourcePatch(resources, 31, 35, 6, 'iron', 350);
+  addResourcePatch(resources, 12, 26, 5, "coal", 300);
+  addResourcePatch(resources, 35, 16, 5, "stone", 300);
+  addResourcePatch(resources, 31, 35, 6, "iron", 350);
 
   return {
     tick: 0,

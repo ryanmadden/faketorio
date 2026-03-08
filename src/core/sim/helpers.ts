@@ -7,11 +7,12 @@ import {
   type ItemType,
   type StoneFurnace,
   directionDelta,
-  entitySize,
   inBounds,
   key,
+  occupiedTiles,
   oppositeDirection,
 } from '../types';
+import { getEntityPorts } from '../ports';
 import { COAL_FUEL_TICKS } from './constants';
 
 export function getEntityAt(state: GameState, x: number, y: number): Entity | null {
@@ -19,21 +20,12 @@ export function getEntityAt(state: GameState, x: number, y: number): Entity | nu
 }
 
 export function getFrontPosition(entity: Entity): { x: number; y: number } {
-  const size = entitySize(entity.type);
-  if (size.width === 1 && size.height === 1) {
-    const d = directionDelta(entity.direction);
-    return { x: entity.x + d.x, y: entity.y + d.y };
+  const geometry = getEntityPorts(entity);
+  if (geometry.outputPorts.length > 0) {
+    return geometry.outputPorts[0];
   }
-
-  // 2x2 output mapping:
-  // left  -> tile left of top-left
-  // right -> tile right of bottom-right row (aligned with bottom-left reference)
-  // up    -> tile above top-right
-  // down  -> tile below bottom-left
-  if (entity.direction === 'up') return { x: entity.x + 1, y: entity.y - 1 };
-  if (entity.direction === 'right') return { x: entity.x + 2, y: entity.y + 1 };
-  if (entity.direction === 'down') return { x: entity.x, y: entity.y + 2 };
-  return { x: entity.x - 1, y: entity.y };
+  const d = directionDelta(entity.direction);
+  return { x: entity.x + d.x, y: entity.y + d.y };
 }
 
 export function getBackPosition(entity: BurnerInserter): { x: number; y: number } {
@@ -112,22 +104,26 @@ export function takeSpecificFromChest(chest: IronChest, item: ItemType, count: n
   return extracted;
 }
 
-export function drillMineItem(state: GameState, drill: BurnerMiningDrill): ItemType | null {
-  if (!inBounds(drill.x, drill.y)) return null;
-  const node = state.world.resources[drill.y][drill.x];
-  if (!node || node.amount <= 0) return null;
-
-  if (node.type === 'coal') return 'coal';
-  if (node.type === 'stone') return 'stone';
-  return 'iron_ore';
+export function drillMineItem(state: GameState, drill: BurnerMiningDrill): { x: number; y: number; item: ItemType } | null {
+  const footprint = occupiedTiles('burner_mining_drill', drill.x, drill.y);
+  for (const tile of footprint) {
+    if (!inBounds(tile.x, tile.y)) continue;
+    const node = state.world.resources[tile.y][tile.x];
+    if (!node || node.amount <= 0) continue;
+    if (node.type === 'coal') return { x: tile.x, y: tile.y, item: 'coal' };
+    if (node.type === 'stone') return { x: tile.x, y: tile.y, item: 'stone' };
+    return { x: tile.x, y: tile.y, item: 'iron_ore' };
+  }
+  return null;
 }
 
-export function consumeResourceUnderDrill(state: GameState, drill: BurnerMiningDrill): boolean {
-  const node = state.world.resources[drill.y][drill.x];
+export function consumeResourceUnderDrill(state: GameState, x: number, y: number): boolean {
+  if (!inBounds(x, y)) return false;
+  const node = state.world.resources[y][x];
   if (!node || node.amount <= 0) return false;
   node.amount -= 1;
   if (node.amount <= 0) {
-    state.world.resources[drill.y][drill.x] = null;
+    state.world.resources[y][x] = null;
   }
   return true;
 }
