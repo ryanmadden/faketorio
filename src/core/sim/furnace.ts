@@ -1,7 +1,7 @@
 import type { GameState, StoneFurnace } from '../types';
 import { FURNACE_SMELT_TICKS } from './constants';
 import { pushAlert } from './alerts';
-import { maybeRefuelBurner } from './helpers';
+import { consumeBurnerFuelTick } from './helpers';
 
 function recipeForFurnace(furnace: StoneFurnace): 'iron_plate' | 'stone_brick' | null {
   if ((furnace.input.iron_ore ?? 0) > 0) return 'iron_plate';
@@ -36,7 +36,13 @@ function finishRecipe(furnace: StoneFurnace): void {
 }
 
 export function tickFurnace(_state: GameState, furnace: StoneFurnace): void {
-  if (!maybeRefuelBurner(furnace)) {
+  startRecipe(furnace);
+  if (furnace.activeRecipe === null) {
+    _state.noFuelAlertedEntityIds.delete(furnace.id);
+    return;
+  }
+
+  if (!consumeBurnerFuelTick(furnace)) {
     if (!_state.noFuelAlertedEntityIds.has(furnace.id)) {
       _state.noFuelAlertedEntityIds.add(furnace.id);
       pushAlert(_state, 'entity_no_fuel', 'Stone furnace has no fuel.', {
@@ -47,9 +53,6 @@ export function tickFurnace(_state: GameState, furnace: StoneFurnace): void {
     return;
   }
   _state.noFuelAlertedEntityIds.delete(furnace.id);
-
-  startRecipe(furnace);
-  if (furnace.activeRecipe === null) return;
 
   furnace.progress += 1;
   if (furnace.progress >= FURNACE_SMELT_TICKS) {

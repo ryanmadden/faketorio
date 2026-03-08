@@ -2,10 +2,10 @@ import type { BurnerInserter, GameState, ItemType, StoneFurnace } from '../types
 import { INSERTER_COOLDOWN_TICKS } from './constants';
 import { pushAlert } from './alerts';
 import {
+  consumeBurnerFuelTick,
   getBackPosition,
   getEntityAt,
   getFrontPosition,
-  maybeRefuelBurner,
   takeAnyFromChest,
   tryInsertIntoEntity,
 } from './helpers';
@@ -64,8 +64,36 @@ function putToTarget(state: GameState, x: number, y: number, item: ItemType): bo
   return tryInsertIntoEntity(target, item);
 }
 
+function sourceHasItem(state: GameState, x: number, y: number): boolean {
+  const source = getEntityAt(state, x, y);
+  if (!source) return false;
+  if (source.type === 'transport_belt') return source.item !== null;
+  if (source.type === 'burner_mining_drill') return source.outputBuffer !== null;
+  if (source.type === 'stone_furnace') {
+    return (source.output.iron_plate ?? 0) > 0 || (source.output.stone_brick ?? 0) > 0;
+  }
+  if (source.type === 'iron_chest') {
+    return Object.values(source.inventory).some((count) => count > 0);
+  }
+  return false;
+}
+
 export function tickInserter(state: GameState, inserter: BurnerInserter): void {
-  if (!maybeRefuelBurner(inserter)) {
+  if (inserter.cooldown > 0) {
+    state.noFuelAlertedEntityIds.delete(inserter.id);
+    inserter.cooldown -= 1;
+    return;
+  }
+
+  const sourcePos = getBackPosition(inserter);
+  const targetPos = getFrontPosition(inserter);
+  if (!sourceHasItem(state, sourcePos.x, sourcePos.y)) {
+    state.noFuelAlertedEntityIds.delete(inserter.id);
+    inserter.cooldown = INSERTER_COOLDOWN_TICKS;
+    return;
+  }
+
+  if (!consumeBurnerFuelTick(inserter)) {
     if (!state.noFuelAlertedEntityIds.has(inserter.id)) {
       state.noFuelAlertedEntityIds.add(inserter.id);
       pushAlert(state, 'entity_no_fuel', 'Burner inserter has no fuel.', {
@@ -76,14 +104,6 @@ export function tickInserter(state: GameState, inserter: BurnerInserter): void {
     return;
   }
   state.noFuelAlertedEntityIds.delete(inserter.id);
-
-  if (inserter.cooldown > 0) {
-    inserter.cooldown -= 1;
-    return;
-  }
-
-  const sourcePos = getBackPosition(inserter);
-  const targetPos = getFrontPosition(inserter);
 
   const item = takeFromSource(state, sourcePos.x, sourcePos.y);
   if (!item) {

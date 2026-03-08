@@ -3,11 +3,11 @@ import { WORLD_SIZE } from "../types";
 import { DRILL_MINE_TICKS } from "./constants";
 import { pushAlert } from "./alerts";
 import {
+  consumeBurnerFuelTick,
   consumeResourceUnderDrill,
+  drillMineItem,
   getEntityAt,
   getFrontPosition,
-  maybeRefuelBurner,
-  drillMineItem,
   tryInsertIntoEntity,
 } from "./helpers";
 
@@ -57,7 +57,14 @@ export function tickDrill(state: GameState, drill: BurnerMiningDrill): void {
   }
 
   if (drill.outputBuffer !== null) return;
-  if (!maybeRefuelBurner(drill)) {
+  const minedItem = drillMineItem(state, drill);
+  if (!minedItem) {
+    state.noFuelAlertedEntityIds.delete(drill.id);
+    drill.progress = 0;
+    return;
+  }
+
+  if (!consumeBurnerFuelTick(drill)) {
     if (!state.noFuelAlertedEntityIds.has(drill.id)) {
       state.noFuelAlertedEntityIds.add(drill.id);
       pushAlert(state, "entity_no_fuel", "Burner mining drill has no fuel.", {
@@ -68,12 +75,6 @@ export function tickDrill(state: GameState, drill: BurnerMiningDrill): void {
     return;
   }
   state.noFuelAlertedEntityIds.delete(drill.id);
-
-  const minedItem = drillMineItem(state, drill);
-  if (!minedItem) {
-    drill.progress = 0;
-    return;
-  }
 
   drill.progress += 1;
   if (drill.progress < DRILL_MINE_TICKS) return;

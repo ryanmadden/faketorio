@@ -33,7 +33,7 @@ export function getBackPosition(entity: BurnerInserter): { x: number; y: number 
   return { x: entity.x + d.x, y: entity.y + d.y };
 }
 
-export function maybeRefuelBurner(entity: BurnerMiningDrill | BurnerInserter | StoneFurnace): boolean {
+export function consumeBurnerFuelTick(entity: BurnerMiningDrill | BurnerInserter | StoneFurnace): boolean {
   if (entity.fuelRemaining > 0) {
     entity.fuelRemaining -= 1;
     return true;

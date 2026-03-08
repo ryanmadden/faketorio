@@ -21,6 +21,7 @@ import { tick } from "../sim/tick";
 import { isPlayerBusy } from "../sim/player";
 import {
   defaultPortRulesText,
+  getEntityPortGeometry,
   getEntityPorts as getPortsForEntity,
 } from "../ports";
 
@@ -68,7 +69,18 @@ export interface PlayerApi {
     x: number,
     y: number,
     direction: Direction
-  ) => ApiResult;
+  ) => ApiResult<{
+    queued: true;
+    entity: {
+      type: EntityType;
+      x: number;
+      y: number;
+      direction: Direction;
+      footprint: { x: number; y: number }[];
+      inputPorts: { x: number; y: number }[];
+      outputPorts: { x: number; y: number }[];
+    };
+  }>;
   removeEntity: (x: number, y: number) => ApiResult;
   insertItem: (
     x: number,
@@ -207,7 +219,22 @@ export function createPlayerApi(state: GameState): PlayerApi {
         y,
         direction,
       });
-      return { ok: true };
+      const geometry = getEntityPortGeometry(type, x, y, direction);
+      return {
+        ok: true,
+        value: {
+          queued: true,
+          entity: {
+            type,
+            x,
+            y,
+            direction,
+            footprint: geometry.footprintTiles,
+            inputPorts: geometry.inputPorts,
+            outputPorts: geometry.outputPorts,
+          },
+        },
+      };
     },
 
     removeEntity(x, y) {
