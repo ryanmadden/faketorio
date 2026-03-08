@@ -589,6 +589,100 @@ function placedEntityToolValue(action: Extract<AgentAction, { op: 'placeEntity' 
   };
 }
 
+function entityStateToolValueAt(x: number, y: number): unknown {
+  const entity = state.world.entities.get(key(x, y));
+  if (!entity) {
+    return {
+      entityFound: false,
+      message: 'No entity at tile.',
+    };
+  }
+  const ports = getEntityPorts(entity);
+  return {
+    entityFound: true,
+    entity: structuredClone(entity),
+    ports: {
+      footprint: ports.footprintTiles,
+      inputPorts: ports.inputPorts,
+      outputPorts: ports.outputPorts,
+    },
+  };
+}
+
+function inventorySnapshot(): Record<string, number> {
+  return { ...state.player.inventory };
+}
+
+function inventoryDelta(before: Record<string, number>, after: Record<string, number>): Record<string, number> {
+  const keys = new Set<string>([...Object.keys(before), ...Object.keys(after)]);
+  const delta: Record<string, number> = {};
+  for (const k of keys) {
+    const diff = (after[k] ?? 0) - (before[k] ?? 0);
+    if (diff !== 0) delta[k] = diff;
+  }
+  return delta;
+}
+
+function entityItemCount(entity: Entity | null, item: ItemType): number {
+  if (!entity) return 0;
+  if (entity.type === 'transport_belt') return entity.item === item ? 1 : 0;
+  if (entity.type === 'burner_mining_drill') return entity.outputBuffer === item ? 1 : 0;
+  if (entity.type === 'burner_inserter') return item === 'coal' ? entity.fuel : 0;
+  if (entity.type === 'stone_furnace') {
+    if (item === 'coal') return entity.fuel;
+    return (entity.input[item] ?? 0) + (entity.output[item] ?? 0);
+  }
+  return entity.inventory[item] ?? 0;
+}
+
+function flowEntitySummary(entity: Entity | null): unknown {
+  if (!entity) return null;
+  if (entity.type === 'transport_belt') {
+    return { id: entity.id, type: entity.type, x: entity.x, y: entity.y, item: entity.item };
+  }
+  if (entity.type === 'burner_mining_drill') {
+    return {
+      id: entity.id,
+      type: entity.type,
+      x: entity.x,
+      y: entity.y,
+      fuel: entity.fuel,
+      outputBuffer: entity.outputBuffer,
+    };
+  }
+  if (entity.type === 'burner_inserter') {
+    return {
+      id: entity.id,
+      type: entity.type,
+      x: entity.x,
+      y: entity.y,
+      fuel: entity.fuel,
+      cooldown: entity.cooldown,
+      direction: entity.direction,
+    };
+  }
+  if (entity.type === 'stone_furnace') {
+    return {
+      id: entity.id,
+      type: entity.type,
+      x: entity.x,
+      y: entity.y,
+      fuel: entity.fuel,
+      input: entity.input,
+      output: entity.output,
+      activeRecipe: entity.activeRecipe,
+      progress: entity.progress,
+    };
+  }
+  return {
+    id: entity.id,
+    type: entity.type,
+    x: entity.x,
+    y: entity.y,
+    inventory: entity.inventory,
+  };
+}
+
 function executeBridgeImmediateAction(action: AgentAction): { ok: boolean; error?: string; value?: unknown } {
   if (action.op === 'movePlayerTo') {
     return playerApi.movePlayerTo(action.x, action.y);
@@ -607,15 +701,66 @@ function executeBridgeImmediateAction(action: AgentAction): { ok: boolean; error
   }
   if (action.op === 'removeEntity') {
     logActionStart(`removeEntity(${action.x},${action.y})`);
-    return playerApi.removeEntity(action.x, action.y);
+    const beforeInventory = inventorySnapshot();
+    const entity = state.world.entities.get(key(action.x, action.y));
+    const removedEntity = entity ? structuredClone(entity) : null;
+    const result = playerApi.removeEntity(action.x, action.y);
+    const afterInventory = inventorySnapshot();
+    return {
+      ...result,
+      value: {
+        removedEntity,
+        returnedToInventory: inventoryDelta(beforeInventory, afterInventory),
+      },
+    };
   }
   if (action.op === 'insertItem') {
     logActionStart(`insertItem(${action.x},${action.y},${action.item},${action.count})`);
-    return playerApi.insertItem(action.x, action.y, action.item, action.count);
+    const beforeInventory = inventorySnapshot();
+    const beforeEntity = state.world.entities.get(key(action.x, action.y)) ?? null;
+    const beforeCount = entityItemCount(beforeEntity, action.item);
+    const result = playerApi.insertItem(action.x, action.y, action.item, action.count);
+    const afterInventory = inventorySnapshot();
+    const afterEntity = state.world.entities.get(key(action.x, action.y)) ?? null;
+    const afterCount = entityItemCount(afterEntity, action.item);
+    const insertedCount = Math.max(0, (beforeInventory[action.item] ?? 0) - (afterInventory[action.item] ?? 0));
+    return {
+      ...result,
+      value: {
+        ...(result.value as Record<string, unknown> | undefined),
+        item: action.item,
+        requestedCount: action.count,
+        insertedCount,
+        playerInventoryDelta: inventoryDelta(beforeInventory, afterInventory),
+        entityDeltaForItem: afterCount - beforeCount,
+        entityBefore: flowEntitySummary(beforeEntity),
+        entityAfter: flowEntitySummary(afterEntity),
+      },
+    };
   }
   if (action.op === 'extractItem') {
     logActionStart(`extractItem(${action.x},${action.y},${action.item},${action.count})`);
-    return playerApi.extractItem(action.x, action.y, action.item, action.count);
+    const beforeInventory = inventorySnapshot();
+    const beforeEntity = state.world.entities.get(key(action.x, action.y)) ?? null;
+    const beforeCount = entityItemCount(beforeEntity, action.item);
+    const result = playerApi.extractItem(action.x, action.y, action.item, action.count);
+    const afterInventory = inventorySnapshot();
+    const afterEntity = state.world.entities.get(key(action.x, action.y)) ?? null;
+    const afterCount = entityItemCount(afterEntity, action.item);
+    const extractedCount = Math.max(0, (afterInventory[action.item] ?? 0) - (beforeInventory[action.item] ?? 0));
+    return {
+      ...result,
+      value: {
+        ...(result.value as Record<string, unknown> | undefined),
+        item: action.item,
+        requestedCount: action.count,
+        extractedCount,
+        playerInventoryDelta: inventoryDelta(beforeInventory, afterInventory),
+        entityDeltaForItem: afterCount - beforeCount,
+        entityBefore: flowEntitySummary(beforeEntity),
+        entityAfter: flowEntitySummary(afterEntity),
+      },
+    };
   }
   return { ok: false, error: 'Unknown bridge action op.' };
 }
@@ -771,17 +916,26 @@ function processActiveBridgeAction(): void {
     }
     active.started = true;
     if (!isPlayerBusy()) {
-      completeBridgeAction(toBridgeActionResult(active.tickStart, { ok: true }, 'executed_success'));
+      let value: unknown;
+      if (action.op === 'placeEntity') {
+        value = placedEntityToolValue(action);
+      } else if (action.op === 'rotateEntity') {
+        value = entityStateToolValueAt(action.x, action.y);
+      }
+      completeBridgeAction(toBridgeActionResult(active.tickStart, { ok: true, value }, 'executed_success'));
     }
     return;
   }
 
   if (!isPlayerBusy()) {
     const hadAsyncError = Boolean(state.lastPlayerCommandError);
-    const value =
-      !hadAsyncError && action.op === 'placeEntity'
-        ? placedEntityToolValue(action)
-        : undefined;
+    let value: unknown;
+    if (!hadAsyncError && action.op === 'placeEntity') {
+      value = placedEntityToolValue(action);
+    }
+    if (!hadAsyncError && action.op === 'rotateEntity') {
+      value = entityStateToolValueAt(action.x, action.y);
+    }
     completeBridgeAction(
       toBridgeActionResult(
         active.tickStart,

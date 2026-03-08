@@ -53,7 +53,7 @@ function addResourcePatch(
 
 function baseInventory(): Record<ItemType | PlaceableItemType, number> {
   return {
-    coal: 50,
+    coal: 0,
     stone: 0,
     iron_ore: 0,
     iron_plate: 0,

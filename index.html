@@ -1,4 +1,4 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
@@ -117,7 +117,7 @@
         box-sizing: border-box;
       }
 
-      .agent-controls input[type='number'] {
+      .agent-controls input[type="number"] {
         width: 72px;
       }
 
@@ -234,18 +234,29 @@
           <span id="hud"></span>
         </div>
         <div class="agent-controls">
-          <label>Model <input id="agent-model-input" type="text" value="gpt-4.1-mini" /></label>
-          <label>Seconds <input id="agent-seconds-input" type="number" min="1" step="1" value="60" /></label>
+          <label
+            >Model
+            <input id="agent-model-input" type="text" value="gpt-4.1-mini"
+          /></label>
+          <label
+            >Seconds
+            <input
+              id="agent-seconds-input"
+              type="number"
+              min="1"
+              step="1"
+              value="60"
+          /></label>
           <button id="run-agent-btn">Run Agent</button>
           <span id="agent-status"></span>
         </div>
       </div>
       <div id="script-panel" class="script-panel hidden">
-        <textarea id="script-input">[
+        <textarea id="script-input">
+[
   { "op": "placeEntity", "type": "burner_mining_drill", "x": 12, "y": 26, "direction": "right" },
   { "op": "placeEntity", "type": "burner_mining_drill", "x": 31, "y": 35, "direction": "left" },
   { "op": "placeEntity", "type": "stone_furnace", "x": 22, "y": 30, "direction": "up" },
-  { "op": "placeEntity", "type": "iron_chest", "x": 25, "y": 30, "direction": "up" },
   { "op": "placeEntity", "type": "burner_inserter", "x": 21, "y": 30, "direction": "right" },
   { "op": "placeEntity", "type": "burner_inserter", "x": 22, "y": 32, "direction": "up" },
   { "op": "placeEntity", "type": "burner_inserter", "x": 24, "y": 30, "direction": "right" },
@@ -280,7 +291,8 @@
   { "op": "insertItem", "x": 21, "y": 30, "item": "coal", "count": 20 },
   { "op": "insertItem", "x": 22, "y": 32, "item": "coal", "count": 20 },
   { "op": "insertItem", "x": 24, "y": 30, "item": "coal", "count": 20 }
-]</textarea>
+]</textarea
+        >
         <div class="script-controls">
           <button id="queue-script-btn">Queue Script</button>
           <button id="run-queue-btn">Run Queue</button>

@@ -130,6 +130,8 @@ function gameRulesPrompt() {
     "- Place many transport belts on adjacent squares to form chains that will move items longer distances.",
     "- Burner mining drills and stoen furnaces have a 2x2 footprint. Transport belts and inserters have a 1x1 footprint.",
     "- Existing entities and water will block placement of new entities.",
+    "- Preferred reads: use getAreaTiles for blocked/resource coordinates, inspectEntity for single-entity internals, getEntityGraph for topology, and getStatus for high-level progress.",
+    "- describeArea and getEntityPorts are secondary summary/debug reads; avoid calling them repeatedly.",
     "Tip: Set up a drill, transport belt, inserter, and furnace in a chain to get started mining and smelting.",
     "Tip: Belts cannot output directly into furnaces, but inserters can pick up from belts and place into furnaces.",
   ].join("\n");
@@ -240,7 +242,8 @@ function makePlannerTools(observation, session) {
     }),
     tool({
       name: "describeArea",
-      description: "Read a world area summary from the live game state",
+      description:
+        "Read a compact world area summary (counts only) from live state",
       parameters: z.object({
         x: z.number().int(),
         y: z.number().int(),
@@ -264,7 +267,8 @@ function makePlannerTools(observation, session) {
     }),
     tool({
       name: "getEntityPorts",
-      description: "Read per-entity footprint/input/output geometry",
+      description:
+        "Read per-entity footprint/input/output geometry (for IO debugging)",
       parameters: z.object({}),
       execute: async () => JSON.stringify(await readTool("getEntityPorts")),
     }),
@@ -282,7 +286,8 @@ function makePlannerTools(observation, session) {
     }),
     tool({
       name: "getGameState",
-      description: "Read current game snapshot from live state",
+      description:
+        "Read compact game snapshot (tick/player/inventory/production/queue status)",
       parameters: z.object({}),
       execute: async () => JSON.stringify(await readTool("getGameState")),
     }),

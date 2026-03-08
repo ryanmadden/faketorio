@@ -1,5 +1,4 @@
 import type {
-  ActivePlayerCommand,
   ApiResult,
   Alert,
   Direction,
@@ -484,14 +483,6 @@ export function createPlayerApi(state: GameState): PlayerApi {
         return { ok: false, error: "w and h must be positive." };
 
       const counts: Record<string, number> = {};
-      const entities: Array<{
-        id: number;
-        type: EntityType;
-        x: number;
-        y: number;
-        dir: Direction;
-        ports: unknown;
-      }> = [];
       const seen = new Set<number>();
 
       for (let yy = y; yy < y + h; yy += 1) {
@@ -504,22 +495,15 @@ export function createPlayerApi(state: GameState): PlayerApi {
             counts[resource.type] = (counts[resource.type] ?? 0) + 1;
           }
           const e = state.world.entities.get(key(xx, yy));
-          if (!e) continue;
-          if (seen.has(e.id)) continue;
-          seen.add(e.id);
-          counts[e.type] = (counts[e.type] ?? 0) + 1;
-          entities.push({
-            id: e.id,
-            type: e.type,
-            x: e.x,
-            y: e.y,
-            dir: e.direction,
-            ports: getPortsForEntity(e),
-          });
+          if (e) {
+            if (seen.has(e.id)) continue;
+            seen.add(e.id);
+            counts[e.type] = (counts[e.type] ?? 0) + 1;
+          }
         }
       }
 
-      return { ok: true, value: { tick: state.tick, area, counts, entities } };
+      return { ok: true, value: { tick: state.tick, area, counts } };
     },
 
     getAreaTiles(x, y, w, h) {
@@ -694,7 +678,6 @@ export function createPlayerApi(state: GameState): PlayerApi {
     },
 
     getGameState() {
-      const entityGraph = this.getEntityGraph();
       return {
         tick: state.tick,
         running: state.running,
@@ -702,16 +685,11 @@ export function createPlayerApi(state: GameState): PlayerApi {
           state.activePlayerCommand !== null ||
           state.player.walkPath.length > 0 ||
           state.playerCommands.length > 0,
-        player: structuredClone(state.player),
-        activePlayerCommand: structuredClone(
-          state.activePlayerCommand as ActivePlayerCommand | null
-        ),
+        player: { x: state.player.x, y: state.player.y },
+        inventory: structuredClone(state.player.inventory),
+        productionTotals: structuredClone(state.productionTotals),
         queuedPlayerCommands: state.playerCommands.length,
         lastPlayerCommandError: state.lastPlayerCommandError,
-        world: {
-          entities: uniqueEntities(state).map((e) => structuredClone(e)),
-        },
-        entityGraph: entityGraph.ok ? entityGraph.value : null,
       };
     },
   };
