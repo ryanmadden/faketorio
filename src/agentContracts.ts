@@ -1,4 +1,4 @@
-import type { Direction, EntityType, ItemType } from './core/types';
+import type { Direction, EntityType, ItemType, ResourceType } from './core/types';
 import type { EntityPortGeometry } from './core/ports';
 
 export type AgentAction =
@@ -35,11 +35,21 @@ export interface AgentActionResult {
   blockedByActionIndex?: number;
 }
 
+export interface AreaCluster {
+  tiles: number;
+  center: { x: number; y: number };
+}
+
+export interface ResourceAreaCluster extends AreaCluster {
+  type: ResourceType;
+  amountPerTile: number;
+}
+
 export interface AreaTiles {
   area: { x: number; y: number; w: number; h: number };
-  water: Array<{ x: number; y: number }>;
+  waterAreas: AreaCluster[];
+  resourceAreas: ResourceAreaCluster[];
   occupied: Array<{ x: number; y: number; entityId: number; entityType: EntityType }>;
-  resources: Array<{ x: number; y: number; type: 'coal' | 'stone' | 'iron'; amount: number }>;
 }
 
 export interface AgentRunObservation {
@@ -73,7 +83,7 @@ export interface CreateAgentRunRequest {
   model: string;
   secondsLimit: number;
   tickLimit: number;
-  objectiveId: 'iron_plate_10';
+  objectiveId: 'iron_plate_rate';
   promptVersion: string;
 }
 
@@ -179,7 +189,7 @@ export interface RunLog {
   meta: {
     runId: string;
     model: string;
-    objectiveId: 'iron_plate_10';
+    objectiveId: 'iron_plate_rate';
     objectiveText: string;
     promptVersion: string;
     startedAt: string;

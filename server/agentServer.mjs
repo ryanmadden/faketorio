@@ -10,7 +10,7 @@ dotenv.config();
 
 const PORT = Number(process.env.AGENT_SERVER_PORT ?? 8787);
 const RUNS_DIR = path.resolve(process.cwd(), "runs");
-const OBJECTIVE_TEXT = "Produce 10 iron plates.";
+const OBJECTIVE_TEXT = "Produce 4 iron plates per second.";
 const PROMPT_VERSION = "v1";
 
 if (!process.env.OPENAI_API_KEY) {
@@ -88,6 +88,9 @@ function enqueueBridgeRequest(session, request) {
 }
 
 async function requestBridge(session, payload, timeoutMs) {
+  if (session.ended) {
+    return { ok: false, error: "run_finalized" };
+  }
   const requestId = randomUUID();
   const wait = deferred();
   const request = { requestId, payload };
@@ -106,7 +109,7 @@ function gameRulesPrompt() {
   return [
     "You are an autonomous agent controlling a player in a base-building/automation game.",
     "Use your tools to place entities and supply them with the required resources to automate production and achieve the objective.",
-    "Do not wait for user input. You must always act auotonomously until the objective is complete.",
+    "Do not wait for user input. You must always act auotonomously until the objective is complete or you receive a 'run_finalized' message.",
     `Your objective: ${OBJECTIVE_TEXT}`,
     "Read tools available: getStatus, inspectEntity, describeArea, getAreaTiles, getEntityPorts, getEntityGraph, getAlerts, getGameState.",
     "Action tools available: movePlayerTo, mineResource, rotateEntity, placeEntity, removeEntity, insertItem, extractItem, wait, waitForIdle.",
@@ -427,11 +430,12 @@ const server = http.createServer(async (req, res) => {
         createdAt,
         secondsLimit,
         tickLimit,
-        objectiveId: "iron_plate_10",
+        objectiveId: "iron_plate_rate",
         promptVersion: PROMPT_VERSION,
         pendingBridgeRequests: [],
         bridgePollWaiters: [],
         bridgeResultWaiters: new Map(),
+        ended: false,
       });
       sendJson(res, 200, { runId, createdAt });
       return;
@@ -466,9 +470,7 @@ const server = http.createServer(async (req, res) => {
       });
 
       const input = [
-        `Objective ID: ${session.objectiveId}`,
-        `Prompt version: ${session.promptVersion}`,
-        `Tick: ${Number(observation.tick ?? 0)}`,
+        `Current tick: ${Number(observation.tick ?? 0)}`,
         `Remaining ticks: ${Number(observation.remainingTicks ?? 0)}`,
         "Current observation JSON follows:",
         JSON.stringify(observation),
@@ -585,7 +587,7 @@ const server = http.createServer(async (req, res) => {
       for (const resolve of runSessions
         .get(runId)
         .bridgeResultWaiters.values()) {
-        resolve({ ok: false, error: "run_finalized" });
+          resolve({ ok: false, error: "run_finalized" });
       }
       runSessions.delete(runId);
       sendJson(res, 200, { path: outputPath });

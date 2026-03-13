@@ -153,9 +153,9 @@ let activeCommandLabel: string | null = null;
 let agentRun: AgentRunSession | null = null;
 
 const AGENT_SERVER_BASE = 'http://localhost:8787';
-const AGENT_OBJECTIVE_ID = 'iron_plate_10';
+const AGENT_OBJECTIVE_ID = 'iron_plate_rate';
 const AGENT_PROMPT_VERSION = 'v1';
-const AGENT_OBJECTIVE_TEXT = 'Produce at least 10 iron plates (productionTotals.iron_plate >= 10).';
+const AGENT_OBJECTIVE_TEXT = 'Maintain at least 4 iron plates per second (rolling productionRecent average).';
 const AGENT_SNAPSHOT_EVERY_TICKS = 50;
 
 function resizeCanvasToViewport(): void {
@@ -1294,7 +1294,13 @@ setInterval(() => {
     maybeSnapshotRun();
     processActiveBridgeAction();
     recordRunEvent('tick_sample', { productionTotals: { ...state.productionTotals } });
-    if (state.productionTotals.iron_plate >= 10) {
+    const recent = state.productionRecent.iron_plate;
+    const windowTicks = Math.max(1, Math.min(recent.length, TICKS_PER_SECOND));
+    const productionInWindow = recent
+      .slice(-windowTicks)
+      .reduce((sum, value) => sum + value, 0);
+    const ironPlatesPerSecond = (productionInWindow * TICKS_PER_SECOND) / windowTicks;
+    if (ironPlatesPerSecond >= 4) {
       void stopAgentRun('success');
       setRunning(false);
       return;

@@ -8,6 +8,8 @@ import type {
   ItemType,
   PlaceableItemType,
   Player,
+  ResourceNode,
+  ResourceType,
 } from "../types";
 import { inBounds, key, occupiedTiles } from "../types";
 import {
@@ -58,6 +60,114 @@ function uniqueEntities(state: GameState): Entity[] {
     out.push(entity);
   }
   return out;
+}
+
+const CLUSTER_DELTAS = [
+  { dx: 1, dy: 0 },
+  { dx: -1, dy: 0 },
+  { dx: 0, dy: 1 },
+  { dx: 0, dy: -1 },
+];
+
+function parseCoordinateKey(tileKey: string) {
+  const [xStr, yStr] = tileKey.split(',');
+  return { x: Number(xStr), y: Number(yStr) };
+}
+
+function buildWaterClusters(
+  waterTiles: Set<string>
+): Array<{ tiles: number; center: { x: number; y: number } }> {
+  const clusters: Array<{ tiles: number; center: { x: number; y: number } }> = [];
+  const visited = new Set<string>();
+
+  for (const startKey of waterTiles) {
+    if (visited.has(startKey)) continue;
+    let sumX = 0;
+    let sumY = 0;
+    let count = 0;
+    const stack = [startKey];
+    visited.add(startKey);
+
+    while (stack.length > 0) {
+      const currentKey = stack.pop()!;
+      const { x, y } = parseCoordinateKey(currentKey);
+      sumX += x;
+      sumY += y;
+      count += 1;
+
+      for (const delta of CLUSTER_DELTAS) {
+        const neighborKey = `${x + delta.dx},${y + delta.dy}`;
+        if (!waterTiles.has(neighborKey) || visited.has(neighborKey)) continue;
+        visited.add(neighborKey);
+        stack.push(neighborKey);
+      }
+    }
+
+    clusters.push({
+      tiles: count,
+      center: { x: sumX / count, y: sumY / count },
+    });
+  }
+
+  return clusters;
+}
+
+function buildResourceClusters(
+  resourceTiles: Map<string, ResourceNode>
+): Array<{
+  type: ResourceType;
+  tiles: number;
+  center: { x: number; y: number };
+  amountPerTile: number;
+ }> {
+  const clusters: Array<{
+    type: ResourceType;
+    tiles: number;
+    center: { x: number; y: number };
+    amountPerTile: number;
+  }> = [];
+  const visited = new Set<string>();
+
+  for (const [startKey, startNode] of resourceTiles) {
+    if (visited.has(startKey)) continue;
+    const type = startNode.type;
+    let sumX = 0;
+    let sumY = 0;
+    let count = 0;
+    let totalAmount = 0;
+    const stack = [startKey];
+    visited.add(startKey);
+
+    while (stack.length > 0) {
+      const currentKey = stack.pop()!;
+      const node = resourceTiles.get(currentKey);
+      if (!node || node.type !== type) continue;
+      const { x, y } = parseCoordinateKey(currentKey);
+      sumX += x;
+      sumY += y;
+      count += 1;
+      totalAmount += node.amount;
+
+      for (const delta of CLUSTER_DELTAS) {
+        const neighborKey = `${x + delta.dx},${y + delta.dy}`;
+        if (visited.has(neighborKey)) continue;
+        const neighbor = resourceTiles.get(neighborKey);
+        if (!neighbor || neighbor.type !== type) continue;
+        visited.add(neighborKey);
+        stack.push(neighborKey);
+      }
+    }
+
+    if (count === 0) continue;
+    clusters.push({
+      type,
+      tiles: count,
+      center: { x: sumX / count, y: sumY / count },
+      amountPerTile: totalAmount / count,
+    });
+  }
+
+  return clusters;
 }
 
 export interface PlayerApi {
@@ -538,31 +648,24 @@ export function createPlayerApi(state: GameState): PlayerApi {
       if (w <= 0 || h <= 0)
         return { ok: false, error: "w and h must be positive." };
 
-      const water: Array<{ x: number; y: number }> = [];
+      const waterTiles = new Set<string>();
       const occupied: Array<{
         x: number;
         y: number;
         entityId: number;
         entityType: EntityType;
       }> = [];
-      const resources: Array<{
-        x: number;
-        y: number;
-        type: "coal" | "stone" | "iron";
-        amount: number;
-      }> = [];
+      const resourceTiles = new Map<string, ResourceNode>();
 
       for (let yy = y; yy < y + h; yy += 1) {
         for (let xx = x; xx < x + w; xx += 1) {
           if (!inBounds(xx, yy)) continue;
           if (state.world.tiles[yy][xx] === "water") {
-            water.push({ x: xx, y: yy });
+            waterTiles.add(key(xx, yy));
           }
           const resource = state.world.resources[yy][xx];
           if (resource) {
-            resources.push({
-              x: xx,
-              y: yy,
+            resourceTiles.set(key(xx, yy), {
               type: resource.type,
               amount: resource.amount,
             });
@@ -579,9 +682,12 @@ export function createPlayerApi(state: GameState): PlayerApi {
         }
       }
 
+      const waterAreas = buildWaterClusters(waterTiles);
+      const resourceAreas = buildResourceClusters(resourceTiles);
+
       return {
         ok: true,
-        value: { tick: state.tick, area, water, occupied, resources },
+        value: { tick: state.tick, area, waterAreas, resourceAreas, occupied },
       };
     },
 
