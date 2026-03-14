@@ -74,6 +74,7 @@ export interface BurnerInserter extends EntityBase {
   fuel: number;
   fuelRemaining: number;
   cooldown: number;
+  lastInsertTick: number | null;
 }
 
 export interface IronChest extends EntityBase {

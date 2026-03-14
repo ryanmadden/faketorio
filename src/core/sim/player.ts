@@ -225,6 +225,7 @@ function createEntity(type: EntityType, id: number, x: number, y: number, direct
     fuel: 0,
     fuelRemaining: 0,
     cooldown: 0,
+    lastInsertTick: null,
   };
 }
 

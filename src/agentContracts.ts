@@ -125,6 +125,11 @@ export type AgentBridgeRequestPayload =
       timeoutTicks: number;
     }
   | {
+      kind: 'action_batch';
+      actions: AgentAction[];
+      timeoutTicks: number;
+    }
+  | {
       kind: 'read';
       read: AgentBridgeReadName;
       args: Record<string, unknown>;
@@ -144,6 +149,17 @@ export interface AgentBridgeSubmitResultRequest {
 }
 
 export interface AgentBridgeActionResult {
+  ok: boolean;
+  status: 'executed_success' | 'executed_failed' | 'timeout';
+  tickStart: number;
+  tickEnd: number;
+  alerts?: unknown[];
+  reasonCode?: AgentActionReasonCode;
+  message?: string;
+  value?: unknown;
+}
+
+export interface AgentBridgeBatchResult {
   ok: boolean;
   status: 'executed_success' | 'executed_failed' | 'timeout';
   tickStart: number;

@@ -9,6 +9,7 @@ import {
   takeAnyFromChest,
   tryInsertIntoEntity,
 } from './helpers';
+import { getEntityPorts } from '../ports';
 
 function takeFromFurnace(furnace: StoneFurnace): ItemType | null {
   if ((furnace.output.iron_plate ?? 0) > 0) {
@@ -85,8 +86,9 @@ export function tickInserter(state: GameState, inserter: BurnerInserter): void {
     return;
   }
 
-  const sourcePos = getBackPosition(inserter);
-  const targetPos = getFrontPosition(inserter);
+  const ports = getEntityPorts(inserter);
+  const sourcePos = ports.inputPorts[0] ?? getFrontPosition(inserter);
+  const targetPos = ports.outputPorts[0] ?? getBackPosition(inserter);
   if (!sourceHasItem(state, sourcePos.x, sourcePos.y)) {
     state.noFuelAlertedEntityIds.delete(inserter.id);
     inserter.cooldown = INSERTER_COOLDOWN_TICKS;
@@ -119,6 +121,8 @@ export function tickInserter(state: GameState, inserter: BurnerInserter): void {
       if (source.type === 'stone_furnace') source.output[item] = (source.output[item] ?? 0) + 1;
       if (source.type === 'iron_chest') source.inventory[item] = (source.inventory[item] ?? 0) + 1;
     }
+  } else {
+    inserter.lastInsertTick = state.tick;
   }
 
   inserter.cooldown = INSERTER_COOLDOWN_TICKS;

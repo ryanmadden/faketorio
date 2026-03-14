@@ -12,6 +12,7 @@ const PORT = Number(process.env.AGENT_SERVER_PORT ?? 8787);
 const RUNS_DIR = path.resolve(process.cwd(), "runs");
 const OBJECTIVE_TEXT = "Produce 4 iron plates per second.";
 const PROMPT_VERSION = "v1";
+const RUN_END_GRACE_MS = 2 * 60 * 1000;
 
 if (!process.env.OPENAI_API_KEY) {
   console.warn(
@@ -105,14 +106,35 @@ async function requestBridge(session, payload, timeoutMs) {
   return result;
 }
 
+function endSession(session) {
+  if (session.ended) return;
+  session.ended = true;
+  session.endedAt = Date.now();
+  for (const resolve of session.bridgeResultWaiters.values()) {
+    resolve({ ok: false, error: "run_finalized" });
+  }
+  session.bridgeResultWaiters.clear();
+  session.pendingBridgeRequests = [];
+  for (const resolve of session.bridgePollWaiters) {
+    resolve(null);
+  }
+  session.bridgePollWaiters = [];
+  if (!session.cleanupTimer) {
+    session.cleanupTimer = setTimeout(() => {
+      runSessions.delete(session.runId);
+    }, RUN_END_GRACE_MS);
+  }
+}
+
 function gameRulesPrompt() {
   return [
     "You are an autonomous agent controlling a player in a base-building/automation game.",
     "Use your tools to place entities and supply them with the required resources to automate production and achieve the objective.",
-    "Do not wait for user input. You must always act auotonomously until the objective is complete or you receive a 'run_finalized' message.",
+    "Do not wait for user input or ask the user questions (your messages are not visible to anyone). You must always act auotonomously until the objective is complete.",
+    "The only stop signals are when you receive a 'run_finalized' message or a 'bridge_timeout' message.",
     `Your objective: ${OBJECTIVE_TEXT}`,
-    "Read tools available: getStatus, inspectEntity, describeArea, getAreaTiles, getEntityPorts, getEntityGraph, getAlerts, getGameState.",
-    "Action tools available: movePlayerTo, mineResource, rotateEntity, placeEntity, removeEntity, insertItem, extractItem, wait, waitForIdle.",
+    "Tools available: runActions, wait, waitForIdle.",
+    "All gameplay actions must be batched via runActions; use wait/waitForIdle only when needed.",
     "Action tools execute immediately and block until complete (or timeout).",
     "When you call tools, say what your goal is and what you expect to achieve with the tool call in your reasoning.",
     "World rules:",
@@ -127,8 +149,8 @@ function gameRulesPrompt() {
     "- Burner mining drills, burner inserters, and stone furnaces require coal as fuel. After you place one of these entites, use insertItem to insert coal to power it. Each coal provides 40 ticks of operation.",
     "- Place burner mining drills on resource tiles and insert coal to automate mining of that resource (1 item per 10 ticks).",
     "- Burner mining drills must have a transport belt or furnace chest on their output port tile to output mined resources.",
-    "- Place burner inserters and insert coal to move items onto and off of transport belts and into or out of furnaces.",
-    "- Burner inserters will pick up items from transport belts that are in their input port and place them into furnaces in their output port.",
+    "- Place burner inserters and insert coal to move items between belts, drills, furnaces, and chests.",
+    "- Burner inserters pick up from their input port (the tile in the inserter's direction) and place into their output port (the opposite tile).",
     "- Place stone furnaces and insert coal and iron ore to produce iron plates (1 plate per 10 ticks).",
     "- Transport belts move items along their direction and do not require fuel.",
     "- Place many transport belts on adjacent squares to form chains that will move items longer distances.",
@@ -192,17 +214,6 @@ function extractToolOutputs(runResult) {
 }
 
 function makePlannerTools(observation, session) {
-  const readTool = (name, args = {}) =>
-    requestBridge(
-      session,
-      {
-        kind: "read",
-        read: name,
-        args,
-      },
-      30000
-    );
-
   const actionTimeoutTicks = Math.max(
     20,
     Math.min(
@@ -221,166 +232,85 @@ function makePlannerTools(observation, session) {
         action,
         timeoutTicks: actionTimeoutTicks,
       },
-      Math.max(2000, actionTimeoutTicks * 120)
+      Math.max(60000, actionTimeoutTicks * 120)
     );
     return JSON.stringify(result ?? { ok: false, error: "bridge_no_result" });
   };
 
+  const runBatch = async (actions) => {
+    const result = await requestBridge(
+      session,
+      {
+        kind: "action_batch",
+        actions,
+        timeoutTicks: actionTimeoutTicks,
+      },
+      Math.max(60000, actionTimeoutTicks * 120)
+    );
+    return JSON.stringify(result ?? { ok: false, error: "bridge_no_result" });
+  };
+
+  const actionSchema = z.discriminatedUnion("op", [
+    z.object({
+      op: z.literal("movePlayerTo"),
+      x: z.number().int(),
+      y: z.number().int(),
+    }),
+    z.object({
+      op: z.literal("mineResource"),
+      x: z.number().int(),
+      y: z.number().int(),
+      count: z.number().int().min(1).max(5),
+    }),
+    z.object({
+      op: z.literal("placeEntity"),
+      type: z.enum([
+        "stone_furnace",
+        "burner_mining_drill",
+        "transport_belt",
+        "burner_inserter",
+        "iron_chest",
+      ]),
+      x: z.number().int(),
+      y: z.number().int(),
+      direction: z.enum(["up", "right", "down", "left"]),
+    }),
+    z.object({
+      op: z.literal("rotateEntity"),
+      x: z.number().int(),
+      y: z.number().int(),
+      direction: z.enum(["up", "right", "down", "left"]),
+    }),
+    z.object({
+      op: z.literal("removeEntity"),
+      x: z.number().int(),
+      y: z.number().int(),
+    }),
+    z.object({
+      op: z.literal("insertItem"),
+      x: z.number().int(),
+      y: z.number().int(),
+      item: z.enum(["coal", "stone", "iron_ore", "iron_plate", "stone_brick"]),
+      count: z.number().int().positive(),
+    }),
+    z.object({
+      op: z.literal("extractItem"),
+      x: z.number().int(),
+      y: z.number().int(),
+      item: z.enum(["coal", "stone", "iron_ore", "iron_plate", "stone_brick"]),
+      count: z.number().int().positive(),
+    }),
+  ]);
+
   return [
     tool({
-      name: "getStatus",
-      description: "Read latest status from the live game state",
-      parameters: z.object({}),
-      execute: async () => JSON.stringify(await readTool("getStatus")),
-    }),
-    tool({
-      name: "inspectEntity",
+      name: "runActions",
       description:
-        "Inspect one entity at tile (x,y), including entity state and ports.",
+        "Execute a batch of gameplay actions sequentially. wait/waitForIdle are not allowed here.",
       parameters: z.object({
-        x: z.number().int(),
-        y: z.number().int(),
+        actions: z.array(actionSchema).min(1),
       }),
-      execute: async (args) =>
-        JSON.stringify(await readTool("inspectEntity", args)),
-    }),
-    tool({
-      name: "describeArea",
-      description:
-        "Read a compact world area summary (counts only) from live state",
-      parameters: z.object({
-        x: z.number().int(),
-        y: z.number().int(),
-        w: z.number().int().positive(),
-        h: z.number().int().positive(),
-      }),
-      execute: async (args) =>
-        JSON.stringify(await readTool("describeArea", args)),
-    }),
-    tool({
-      name: "getAreaTiles",
-      description: "Read precise blocked/resource coordinates for an area",
-      parameters: z.object({
-        x: z.number().int(),
-        y: z.number().int(),
-        w: z.number().int().positive(),
-        h: z.number().int().positive(),
-      }),
-      execute: async (args) =>
-        JSON.stringify(await readTool("getAreaTiles", args)),
-    }),
-    tool({
-      name: "getEntityPorts",
-      description:
-        "Read per-entity footprint/input/output geometry (for IO debugging)",
-      parameters: z.object({}),
-      execute: async () => JSON.stringify(await readTool("getEntityPorts")),
-    }),
-    tool({
-      name: "getEntityGraph",
-      description: "Read current entity graph from live state",
-      parameters: z.object({}),
-      execute: async () => JSON.stringify(await readTool("getEntityGraph")),
-    }),
-    tool({
-      name: "getAlerts",
-      description: "Read recent alerts from live state",
-      parameters: z.object({}),
-      execute: async () => JSON.stringify(await readTool("getAlerts")),
-    }),
-    tool({
-      name: "getGameState",
-      description:
-        "Read compact game snapshot (tick/player/inventory/production/queue status)",
-      parameters: z.object({}),
-      execute: async () => JSON.stringify(await readTool("getGameState")),
-    }),
-    tool({
-      name: "movePlayerTo",
-      description: "Move player to a tile and wait for completion",
-      parameters: z.object({ x: z.number().int(), y: z.number().int() }),
-      execute: async ({ x, y }) => runAction({ op: "movePlayerTo", x, y }),
-    }),
-    tool({
-      name: "mineResource",
-      description:
-        "Mine resources from a tile and wait for completion. Count must be 1..5.",
-      parameters: z.object({
-        x: z.number().int(),
-        y: z.number().int(),
-        count: z.number().int().min(1).max(5).default(1),
-      }),
-      execute: async ({ x, y, count }) =>
-        runAction({ op: "mineResource", x, y, count }),
-    }),
-    tool({
-      name: "placeEntity",
-      description:
-        "Place an entity and wait for completion. direction is the direction it will output items towards (if applicable).",
-      parameters: z.object({
-        type: z.enum([
-          "stone_furnace",
-          "burner_mining_drill",
-          "transport_belt",
-          "burner_inserter",
-          "iron_chest",
-        ]),
-        x: z.number().int(),
-        y: z.number().int(),
-        direction: z.enum(["up", "right", "down", "left"]),
-      }),
-      execute: async (args) => runAction({ op: "placeEntity", ...args }),
-    }),
-    tool({
-      name: "rotateEntity",
-      description:
-        "Rotate an existing entity at tile (x,y) to a new direction.",
-      parameters: z.object({
-        x: z.number().int(),
-        y: z.number().int(),
-        direction: z.enum(["up", "right", "down", "left"]),
-      }),
-      execute: async (args) => runAction({ op: "rotateEntity", ...args }),
-    }),
-    tool({
-      name: "removeEntity",
-      description: "Remove an entity and wait for completion",
-      parameters: z.object({ x: z.number().int(), y: z.number().int() }),
-      execute: async ({ x, y }) => runAction({ op: "removeEntity", x, y }),
-    }),
-    tool({
-      name: "insertItem",
-      description: "Insert item(s) into an entity and wait for completion",
-      parameters: z.object({
-        x: z.number().int(),
-        y: z.number().int(),
-        item: z.enum([
-          "coal",
-          "stone",
-          "iron_ore",
-          "iron_plate",
-          "stone_brick",
-        ]),
-        count: z.number().int().positive(),
-      }),
-      execute: async (args) => runAction({ op: "insertItem", ...args }),
-    }),
-    tool({
-      name: "extractItem",
-      description: "Extract item(s) from an entity and wait for completion",
-      parameters: z.object({
-        x: z.number().int(),
-        y: z.number().int(),
-        item: z.enum([
-          "coal",
-          "stone",
-          "iron_ore",
-          "iron_plate",
-          "stone_brick",
-        ]),
-        count: z.number().int().positive(),
-      }),
-      execute: async (args) => runAction({ op: "extractItem", ...args }),
+      execute: async ({ actions }) => runBatch(actions),
     }),
     tool({
       name: "wait",
@@ -436,6 +366,8 @@ const server = http.createServer(async (req, res) => {
         bridgePollWaiters: [],
         bridgeResultWaiters: new Map(),
         ended: false,
+        endedAt: null,
+        cleanupTimer: null,
       });
       sendJson(res, 200, { runId, createdAt });
       return;
@@ -460,11 +392,19 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       const observation = body.observation ?? {};
       const session = runSessions.get(runId);
+      if (session.ended) {
+        sendJson(res, 409, { error: "run_finalized" });
+        return;
+      }
       const plannerTools = makePlannerTools(observation, session);
 
       const agent = new Agent({
         name: "FaketorioPlanner",
         model: session.model,
+        modelSettings: {
+          reasoning: { effort: "low" },
+          text: { verbosity: "low" },
+        },
         instructions: gameRulesPrompt(observation),
         tools: plannerTools,
       });
@@ -508,6 +448,10 @@ const server = http.createServer(async (req, res) => {
           return;
         }
         const session = runSessions.get(runId);
+        if (session.ended) {
+          sendJson(res, 200, { request: null, ended: true });
+          return;
+        }
         if (session.pendingBridgeRequests.length > 0) {
           const request = session.pendingBridgeRequests.shift();
           sendJson(res, 200, { request });
@@ -516,7 +460,7 @@ const server = http.createServer(async (req, res) => {
 
         const timeoutMs = Math.max(
           1000,
-          Math.min(30000, Number(url.searchParams.get("timeoutMs") ?? 25000))
+          Math.min(60000, Number(url.searchParams.get("timeoutMs") ?? 60000))
         );
         const request = await withTimeout(
           new Promise((resolve) => {
@@ -583,13 +527,7 @@ const server = http.createServer(async (req, res) => {
         `${JSON.stringify(log, null, 2)}\n`,
         "utf8"
       );
-
-      for (const resolve of runSessions
-        .get(runId)
-        .bridgeResultWaiters.values()) {
-          resolve({ ok: false, error: "run_finalized" });
-      }
-      runSessions.delete(runId);
+      endSession(runSessions.get(runId));
       sendJson(res, 200, { path: outputPath });
       return;
     }

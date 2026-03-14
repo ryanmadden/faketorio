@@ -1,5 +1,5 @@
 import type { Entity, GameState } from '../core/types';
-import { WORLD_SIZE, directionDelta, entitySize } from '../core/types';
+import { WORLD_SIZE, directionDelta, entitySize, oppositeDirection } from '../core/types';
 
 function fillCell(
   ctx: CanvasRenderingContext2D,
@@ -17,10 +17,11 @@ function drawDirectionMark(
   entity: Entity,
   cellSize: number,
   color: string,
+  directionOverride?: Entity['direction'],
 ): void {
   const cx = entity.x * cellSize + cellSize / 2;
   const cy = entity.y * cellSize + cellSize / 2;
-  const d = directionDelta(entity.direction);
+  const d = directionDelta(directionOverride ?? entity.direction);
   ctx.strokeStyle = color;
   ctx.lineWidth = Math.max(1, cellSize * 0.12);
   ctx.beginPath();
@@ -72,7 +73,12 @@ function drawNoFuelMarker(
   ctx.fillRect(x + width - markerSize - 1, y + 1, markerSize, markerSize);
 }
 
-function drawEntity(ctx: CanvasRenderingContext2D, entity: Entity, cellSize: number): void {
+function drawEntity(
+  ctx: CanvasRenderingContext2D,
+  entity: Entity,
+  cellSize: number,
+  tick: number,
+): void {
   const size = entitySize(entity.type);
   const entityW = cellSize * size.width;
   const entityH = cellSize * size.height;
@@ -123,7 +129,18 @@ function drawEntity(ctx: CanvasRenderingContext2D, entity: Entity, cellSize: num
   }
 
   fillCell(ctx, entity.x, entity.y, cellSize, '#8a4d27');
-  drawDirectionMark(ctx, entity, cellSize, '#2e1608');
+  const shouldFlip =
+    entity.type === 'burner_inserter' &&
+    entity.lastInsertTick !== null &&
+    tick - entity.lastInsertTick >= 0 &&
+    tick - entity.lastInsertTick <= 2;
+  drawDirectionMark(
+    ctx,
+    entity,
+    cellSize,
+    '#2e1608',
+    shouldFlip ? oppositeDirection(entity.direction) : undefined,
+  );
   if (entity.type === 'burner_inserter' && entity.fuel === 0 && entity.fuelRemaining === 0) {
     drawNoFuelMarker(ctx, entity.x * cellSize, entity.y * cellSize, cellSize, cellSize);
   }
@@ -181,7 +198,7 @@ export class CanvasRenderer {
     for (const entity of state.world.entities.values()) {
       if (seen.has(entity.id)) continue;
       seen.add(entity.id);
-      drawEntity(ctx, entity, cellSize);
+      drawEntity(ctx, entity, cellSize, state.tick);
     }
 
     ctx.fillStyle = '#ffe36e';

@@ -13,14 +13,11 @@ import type {
 } from "../types";
 import { inBounds, key, occupiedTiles } from "../types";
 import {
-  getBackPosition,
   getFrontPosition,
   takeSpecificFromChest,
 } from "../sim/helpers";
 import { getAlertsSince } from "../sim/alerts";
 import { TICKS_PER_SECOND } from "../sim/constants";
-import { tick } from "../sim/tick";
-import { isPlayerBusy } from "../sim/player";
 import {
   defaultPortRulesText,
   getEntityPortGeometry,
@@ -60,6 +57,62 @@ function uniqueEntities(state: GameState): Entity[] {
     out.push(entity);
   }
   return out;
+}
+
+function snapshotEntityStatus(entity: Entity): RunActionsEntityStatus {
+  if (entity.type === "transport_belt") {
+    return { type: "transport_belt", item: entity.item };
+  }
+  if (entity.type === "burner_mining_drill") {
+    return {
+      type: "burner_mining_drill",
+      fuel: entity.fuel,
+      fuelRemaining: entity.fuelRemaining,
+      progress: entity.progress,
+      outputBuffer: entity.outputBuffer,
+    };
+  }
+  if (entity.type === "stone_furnace") {
+    return {
+      type: "stone_furnace",
+      fuel: entity.fuel,
+      fuelRemaining: entity.fuelRemaining,
+      progress: entity.progress,
+      activeRecipe: entity.activeRecipe,
+      input: structuredClone(entity.input),
+      output: structuredClone(entity.output),
+    };
+  }
+  if (entity.type === "burner_inserter") {
+    return {
+      type: "burner_inserter",
+      fuel: entity.fuel,
+      fuelRemaining: entity.fuelRemaining,
+      cooldown: entity.cooldown,
+      lastInsertTick: entity.lastInsertTick,
+    };
+  }
+  return { type: "iron_chest", inventory: structuredClone(entity.inventory) };
+}
+
+function snapshotEntities(state: GameState): RunActionsEntitySnapshot[] {
+  return uniqueEntities(state).map((entity) => ({
+    id: entity.id,
+    type: entity.type,
+    x: entity.x,
+    y: entity.y,
+    direction: entity.direction,
+    status: snapshotEntityStatus(entity),
+  }));
+}
+
+function buildWorldSnapshot(state: GameState): RunActionsWorldSnapshot {
+  return {
+    tick: state.tick,
+    player: { x: state.player.x, y: state.player.y },
+    inventory: structuredClone(state.player.inventory),
+    entities: snapshotEntities(state),
+  };
 }
 
 const CLUSTER_DELTAS = [
@@ -212,8 +265,10 @@ export interface PlayerApi {
     tickStart: number;
     tickEnd: number;
     actionResults: ApiResult<unknown>[];
+    actionOutcomes: RunActionsOutcome[];
     stoppedReason: "all_done" | "failed" | "max_ticks";
     lastError?: string;
+    world: RunActionsWorldSnapshot;
   }>;
   getAlerts: (sinceTick: number) => ApiResult<{ alerts: Alert[] }>;
   inspectEntity: (x: number, y: number) => ApiResult<unknown>;
@@ -256,6 +311,92 @@ export type PlayerAction =
   | { op: "removeEntity"; x: number; y: number }
   | { op: "insertItem"; x: number; y: number; item: ItemType; count: number }
   | { op: "extractItem"; x: number; y: number; item: ItemType; count: number };
+
+export type RunActionsEntityStatus =
+  | { type: "transport_belt"; item: ItemType | null }
+  | {
+      type: "burner_mining_drill";
+      fuel: number;
+      fuelRemaining: number;
+      progress: number;
+      outputBuffer: ItemType | null;
+    }
+  | {
+      type: "stone_furnace";
+      fuel: number;
+      fuelRemaining: number;
+      progress: number;
+      activeRecipe: "iron_plate" | "stone_brick" | null;
+      input: Partial<Record<ItemType, number>>;
+      output: Partial<Record<ItemType, number>>;
+    }
+  | {
+      type: "burner_inserter";
+      fuel: number;
+      fuelRemaining: number;
+      cooldown: number;
+      lastInsertTick: number | null;
+    }
+  | { type: "iron_chest"; inventory: Partial<Record<ItemType, number>> };
+
+export interface RunActionsEntitySnapshot {
+  id: number;
+  type: EntityType;
+  x: number;
+  y: number;
+  direction: Direction;
+  status: RunActionsEntityStatus;
+}
+
+export interface RunActionsWorldSnapshot {
+  tick: number;
+  player: { x: number; y: number };
+  inventory: Partial<Record<ItemType, number>>;
+  entities: RunActionsEntitySnapshot[];
+}
+
+export type RunActionsEffect =
+  | { kind: "queued"; op: "movePlayerTo" | "mineResource" }
+  | {
+      kind: "placed";
+      queued: true;
+      entity: {
+        type: EntityType;
+        x: number;
+        y: number;
+        direction: Direction;
+        footprint: { x: number; y: number }[];
+        inputPorts: { x: number; y: number }[];
+        outputPorts: { x: number; y: number }[];
+      };
+    }
+  | {
+      kind: "removed";
+      entity: { id: number; type: EntityType; x: number; y: number; direction: Direction };
+    }
+  | {
+      kind: "inserted";
+      item: ItemType;
+      count: number;
+      target: { id: number; type: EntityType; x: number; y: number };
+    }
+  | {
+      kind: "extracted";
+      item: ItemType;
+      count: number;
+      source: { id: number; type: EntityType; x: number; y: number };
+    }
+  | {
+      kind: "rotated";
+      entity: { id: number; x: number; y: number; direction: Direction };
+    };
+
+export interface RunActionsOutcome {
+  action: PlayerAction;
+  ok: boolean;
+  error?: string;
+  effect?: RunActionsEffect;
+}
 
 function areaContains(
   area: { x: number; y: number; w: number; h: number },
@@ -497,20 +638,37 @@ export function createPlayerApi(state: GameState): PlayerApi {
     },
 
     runActions(actions, options) {
-      const maxTicks = Math.max(1, Math.floor(options?.maxTicks ?? 1000));
       const stopOnError = options?.stopOnError ?? true;
       const tickStart = state.tick;
       const actionResults: ApiResult<unknown>[] = [];
-      let ticksUsed = 0;
+      const actionOutcomes: RunActionsOutcome[] = [];
 
       for (const action of actions) {
+        let effect: RunActionsEffect | undefined;
+        let preEntity: Entity | null = null;
         let result: ApiResult<unknown>;
         if (action.op === "movePlayerTo") {
           result = this.movePlayerTo(action.x, action.y);
+          if (result.ok) effect = { kind: "queued", op: "movePlayerTo" };
         } else if (action.op === "mineResource") {
           result = this.mineResource(action.x, action.y);
+          if (result.ok) effect = { kind: "queued", op: "mineResource" };
         } else if (action.op === "rotateEntity") {
           result = this.rotateEntity(action.x, action.y, action.direction);
+          if (result.ok) {
+            const rotated = state.world.entities.get(key(action.x, action.y));
+            if (rotated) {
+              effect = {
+                kind: "rotated",
+                entity: {
+                  id: rotated.id,
+                  x: rotated.x,
+                  y: rotated.y,
+                  direction: rotated.direction,
+                },
+              };
+            }
+          }
         } else if (action.op === "placeEntity") {
           result = this.placeEntity(
             action.type,
@@ -518,25 +676,95 @@ export function createPlayerApi(state: GameState): PlayerApi {
             action.y,
             action.direction
           );
+          if (result.ok) {
+            const value = result.value as
+              | {
+                  queued: true;
+                  entity: {
+                    type: EntityType;
+                    x: number;
+                    y: number;
+                    direction: Direction;
+                    footprint: { x: number; y: number }[];
+                    inputPorts: { x: number; y: number }[];
+                    outputPorts: { x: number; y: number }[];
+                  };
+                }
+              | undefined;
+            if (value?.entity) {
+              effect = { kind: "placed", queued: true, entity: value.entity };
+            }
+          }
         } else if (action.op === "removeEntity") {
+          preEntity = state.world.entities.get(key(action.x, action.y)) ?? null;
           result = this.removeEntity(action.x, action.y);
+          if (result.ok && preEntity) {
+            effect = {
+              kind: "removed",
+              entity: {
+                id: preEntity.id,
+                type: preEntity.type,
+                x: preEntity.x,
+                y: preEntity.y,
+                direction: preEntity.direction,
+              },
+            };
+          }
         } else if (action.op === "insertItem") {
+          preEntity = state.world.entities.get(key(action.x, action.y)) ?? null;
           result = this.insertItem(
             action.x,
             action.y,
             action.item,
             action.count
           );
+          if (result.ok && preEntity) {
+            const insertedCount =
+              preEntity.type === "transport_belt" ? 1 : action.count;
+            effect = {
+              kind: "inserted",
+              item: action.item,
+              count: insertedCount,
+              target: {
+                id: preEntity.id,
+                type: preEntity.type,
+                x: preEntity.x,
+                y: preEntity.y,
+              },
+            };
+          }
         } else {
+          preEntity = state.world.entities.get(key(action.x, action.y)) ?? null;
           result = this.extractItem(
             action.x,
             action.y,
             action.item,
             action.count
           );
+          if (result.ok && preEntity) {
+            const extractedCount =
+              typeof result.value === "number" ? result.value : action.count;
+            effect = {
+              kind: "extracted",
+              item: action.item,
+              count: extractedCount,
+              source: {
+                id: preEntity.id,
+                type: preEntity.type,
+                x: preEntity.x,
+                y: preEntity.y,
+              },
+            };
+          }
         }
 
         actionResults.push(result);
+        actionOutcomes.push({
+          action,
+          ok: result.ok,
+          error: result.ok ? undefined : result.error ?? "action failed",
+          effect,
+        });
         if (!result.ok && stopOnError) {
           return {
             ok: false,
@@ -545,40 +773,10 @@ export function createPlayerApi(state: GameState): PlayerApi {
               tickStart,
               tickEnd: state.tick,
               actionResults,
+              actionOutcomes,
               stoppedReason: "failed",
               lastError: result.error,
-            },
-          };
-        }
-
-        while (isPlayerBusy(state) && ticksUsed < maxTicks) {
-          tick(state);
-          ticksUsed += 1;
-        }
-        if (isPlayerBusy(state) && ticksUsed >= maxTicks) {
-          return {
-            ok: true,
-            value: {
-              tickStart,
-              tickEnd: state.tick,
-              actionResults,
-              stoppedReason: "max_ticks",
-              lastError:
-                "maxTicks reached while processing queued player actions",
-            },
-          };
-        }
-
-        if (state.lastPlayerCommandError && stopOnError) {
-          return {
-            ok: false,
-            error: state.lastPlayerCommandError,
-            value: {
-              tickStart,
-              tickEnd: state.tick,
-              actionResults,
-              stoppedReason: "failed",
-              lastError: state.lastPlayerCommandError,
+              world: buildWorldSnapshot(state),
             },
           };
         }
@@ -590,8 +788,10 @@ export function createPlayerApi(state: GameState): PlayerApi {
           tickStart,
           tickEnd: state.tick,
           actionResults,
+          actionOutcomes,
           stoppedReason: "all_done",
           lastError: state.lastPlayerCommandError ?? undefined,
+          world: buildWorldSnapshot(state),
         },
       };
     },
@@ -759,17 +959,31 @@ export function createPlayerApi(state: GameState): PlayerApi {
           }
         }
         if (entity.type === "burner_inserter") {
-          const back = getBackPosition(entity);
-          const source = state.world.entities.get(key(back.x, back.y));
-          if (target && byId.has(target.id)) {
+          const ports = getPortsForEntity(entity);
+          const sourcePos = ports.inputPorts[0] ?? front;
+          const targetPos = ports.outputPorts[0] ?? front;
+          const source = state.world.entities.get(key(sourcePos.x, sourcePos.y));
+          const inserterTarget = state.world.entities.get(
+            key(targetPos.x, targetPos.y)
+          );
+          if (inserterTarget && byId.has(inserterTarget.id)) {
             edges.push({
               from: entity.id,
-              to: target.id,
+              to: inserterTarget.id,
               kind: "inserts_into",
             });
           }
-          if (source && target && byId.has(source.id) && byId.has(target.id)) {
-            edges.push({ from: source.id, to: target.id, kind: "feeds" });
+          if (
+            source &&
+            inserterTarget &&
+            byId.has(source.id) &&
+            byId.has(inserterTarget.id)
+          ) {
+            edges.push({
+              from: source.id,
+              to: inserterTarget.id,
+              kind: "feeds",
+            });
           }
         }
       }

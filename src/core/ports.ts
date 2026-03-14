@@ -44,8 +44,8 @@ export function getEntityPortGeometry(
   if (type === 'burner_inserter') {
     return {
       footprintTiles,
-      outputPorts: [frontPort(x, y, direction)],
-      inputPorts: [backPort(x, y, direction)],
+      outputPorts: [backPort(x, y, direction)],
+      inputPorts: [frontPort(x, y, direction)],
     };
   }
 
@@ -72,7 +72,7 @@ export function defaultPortRulesText(): string[] {
   return [
     'burner_mining_drill (2x2): output port is outside the footprint and depends on direction.',
     'burner_mining_drill up -> (x+1,y-1), right -> (x+2,y+1), down -> (x,y+2), left -> (x-1,y).',
-    'burner_inserter (1x1): input from back tile, output to front tile.',
+    'burner_inserter (1x1): input from front tile, output to back tile.',
     'transport_belt (1x1): input is on the belt tile itself, output is the front tile.',
   ];
 }
