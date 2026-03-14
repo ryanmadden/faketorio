@@ -257,7 +257,7 @@ const AGENT_SERVER_BASE = "http://localhost:8787";
 const AGENT_OBJECTIVE_ID = "iron_plate_rate";
 const AGENT_PROMPT_VERSION = "v2";
 const AGENT_OBJECTIVE_TEXT =
-  "Maintain at least 4 iron plates per second (rolling productionRecent average).";
+  "Maintain at least 4 iron plates per second (5s rolling average).";
 const AGENT_SNAPSHOT_EVERY_TICKS = 50;
 
 function resizeCanvasToViewport(): void {
@@ -671,23 +671,13 @@ function toBridgeBatchResult(result: {
     typeof valueObj.tickEnd === "number" ? valueObj.tickEnd : state.tick;
   const stoppedReason =
     typeof valueObj.stoppedReason === "string" ? valueObj.stoppedReason : "";
-  const message =
-    result.error ??
-    (typeof valueObj.lastError === "string" ? valueObj.lastError : undefined);
-  const status: AgentBridgeBatchResult["status"] = !result.ok
-    ? "executed_failed"
-    : stoppedReason === "max_ticks"
-    ? "timeout"
-    : "executed_success";
+  const isTimeout = result.ok && stoppedReason === "max_ticks";
 
   return {
-    ok: result.ok && status !== "timeout",
-    status,
+    ok: result.ok && !isTimeout,
     tickStart,
     tickEnd,
     alerts: currentAlertsSnapshot(),
-    reasonCode: message ? reasonCodeFromMessage(message) : undefined,
-    message,
     value: result.value,
   };
 }
@@ -1304,7 +1294,7 @@ async function pollBridgeRequests(): Promise<void> {
   agentRun.bridgePollInFlight = true;
   try {
     const response = await fetch(
-      `${AGENT_SERVER_BASE}/api/agent/runs/${agentRun.runId}/bridge/poll?timeoutMs=60000`
+      `${AGENT_SERVER_BASE}/api/agent/runs/${agentRun.runId}/bridge/poll?timeoutMs=90000`
     );
     if (!response.ok) {
       const text = await response.text();
@@ -1654,12 +1644,15 @@ setInterval(() => {
       productionTotals: { ...state.productionTotals },
     });
     const recent = state.productionRecent.iron_plate;
-    const windowTicks = Math.max(1, Math.min(recent.length, TICKS_PER_SECOND));
+    const windowTicks = Math.max(
+      1,
+      Math.min(recent.length, 5 * TICKS_PER_SECOND)
+    );
     const productionInWindow = recent
       .slice(-windowTicks)
       .reduce((sum, value) => sum + value, 0);
-    const ironPlatesPerSecond =
-      (productionInWindow * TICKS_PER_SECOND) / windowTicks;
+    const seconds = Math.max(0.1, windowTicks / TICKS_PER_SECOND);
+    const ironPlatesPerSecond = productionInWindow / seconds;
     if (ironPlatesPerSecond >= 4) {
       void stopAgentRun("success");
       setRunning(false);
@@ -1750,7 +1743,7 @@ canvas.addEventListener("mousemove", (event) => {
   const normalizedX = (event.clientX - rect.left) / rect.width;
   const normalizedY = (event.clientY - rect.top) / rect.height;
   const x = Math.floor(normalizedX * WORLD_SIZE);
-  const y = Math.floor(normalizedY * WORLD_SIZE);
+  const y = WORLD_SIZE - 1 - Math.floor(normalizedY * WORLD_SIZE);
 
   if (x < 0 || y < 0 || x >= WORLD_SIZE || y >= WORLD_SIZE) {
     hoverTile = null;

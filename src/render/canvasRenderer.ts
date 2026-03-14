@@ -1,5 +1,18 @@
 import type { Entity, GameState } from '../core/types';
 import { WORLD_SIZE, directionDelta, entitySize, oppositeDirection } from '../core/types';
+import { getEntityPorts } from '../core/ports';
+
+function worldToScreenY(y: number): number {
+  return WORLD_SIZE - 1 - y;
+}
+
+function worldToScreenRectY(y: number, height: number): number {
+  return WORLD_SIZE - 1 - (y + height - 1);
+}
+
+function worldToScreenDy(dy: number): number {
+  return -dy;
+}
 
 function fillCell(
   ctx: CanvasRenderingContext2D,
@@ -8,8 +21,9 @@ function fillCell(
   cellSize: number,
   color: string,
 ): void {
+  const screenY = worldToScreenY(y);
   ctx.fillStyle = color;
-  ctx.fillRect(x * cellSize, y * cellSize, cellSize, cellSize);
+  ctx.fillRect(x * cellSize, screenY * cellSize, cellSize, cellSize);
 }
 
 function drawDirectionMark(
@@ -20,13 +34,14 @@ function drawDirectionMark(
   directionOverride?: Entity['direction'],
 ): void {
   const cx = entity.x * cellSize + cellSize / 2;
-  const cy = entity.y * cellSize + cellSize / 2;
+  const cy = worldToScreenY(entity.y) * cellSize + cellSize / 2;
   const d = directionDelta(directionOverride ?? entity.direction);
+  const screenDy = worldToScreenDy(d.y);
   ctx.strokeStyle = color;
   ctx.lineWidth = Math.max(1, cellSize * 0.12);
   ctx.beginPath();
   ctx.moveTo(cx, cy);
-  ctx.lineTo(cx + d.x * cellSize * 0.35, cy + d.y * cellSize * 0.35);
+  ctx.lineTo(cx + d.x * cellSize * 0.35, cy + screenDy * cellSize * 0.35);
   ctx.stroke();
 }
 
@@ -36,28 +51,21 @@ function drawDrillOutputMarker(
   cellSize: number,
   color: string,
 ): void {
-  let markerX = entity.x;
-  let markerY = entity.y;
-
-  if (entity.direction === 'up') {
-    markerX = entity.x + 1;
-    markerY = entity.y;
-  } else if (entity.direction === 'right') {
-    markerX = entity.x + 1;
-    markerY = entity.y + 1;
-  } else if (entity.direction === 'down') {
-    markerX = entity.x;
-    markerY = entity.y + 1;
-  }
-
   const d = directionDelta(entity.direction);
+  const outputPort = getEntityPorts(entity).outputPorts[0] ?? {
+    x: entity.x,
+    y: entity.y,
+  };
+  const markerX = outputPort.x - d.x;
+  const markerY = outputPort.y - d.y;
+  const screenDy = worldToScreenDy(d.y);
   const cx = markerX * cellSize + cellSize / 2;
-  const cy = markerY * cellSize + cellSize / 2;
+  const cy = worldToScreenY(markerY) * cellSize + cellSize / 2;
   ctx.strokeStyle = color;
   ctx.lineWidth = Math.max(1, cellSize * 0.12);
   ctx.beginPath();
   ctx.moveTo(cx, cy);
-  ctx.lineTo(cx + d.x * cellSize * 0.45, cy + d.y * cellSize * 0.45);
+  ctx.lineTo(cx + d.x * cellSize * 0.45, cy + screenDy * cellSize * 0.45);
   ctx.stroke();
 }
 
@@ -89,36 +97,39 @@ function drawEntity(
     if (entity.item) {
       const itemSize = cellSize * 0.5;
       ctx.fillStyle = itemColor(entity.item);
-      ctx.fillRect(entity.x * cellSize + cellSize * 0.25, entity.y * cellSize + cellSize * 0.25, itemSize, itemSize);
+      const screenY = worldToScreenY(entity.y) * cellSize;
+      ctx.fillRect(entity.x * cellSize + cellSize * 0.25, screenY + cellSize * 0.25, itemSize, itemSize);
     }
     return;
   }
 
   if (entity.type === 'burner_mining_drill') {
     ctx.fillStyle = '#5e6b2f';
-    ctx.fillRect(entity.x * cellSize, entity.y * cellSize, entityW, entityH);
+    const screenY = worldToScreenRectY(entity.y, size.height);
+    ctx.fillRect(entity.x * cellSize, screenY * cellSize, entityW, entityH);
     drawDrillOutputMarker(ctx, entity, cellSize, '#0f1306');
     if (entity.fuel === 0 && entity.fuelRemaining === 0) {
-      drawNoFuelMarker(ctx, entity.x * cellSize, entity.y * cellSize, entityW, entityH);
+      drawNoFuelMarker(ctx, entity.x * cellSize, screenY * cellSize, entityW, entityH);
     }
     if (entity.outputBuffer) {
       const itemSize = cellSize * 0.4;
       ctx.fillStyle = itemColor(entity.outputBuffer);
-      ctx.fillRect(entity.x * cellSize + cellSize * 0.1, entity.y * cellSize + cellSize * 0.1, itemSize, itemSize);
+      ctx.fillRect(entity.x * cellSize + cellSize * 0.1, screenY * cellSize + cellSize * 0.1, itemSize, itemSize);
     }
     return;
   }
 
   if (entity.type === 'stone_furnace') {
     ctx.fillStyle = '#6f6f6f';
-    ctx.fillRect(entity.x * cellSize, entity.y * cellSize, entityW, entityH);
+    const screenY = worldToScreenRectY(entity.y, size.height);
+    ctx.fillRect(entity.x * cellSize, screenY * cellSize, entityW, entityH);
     if (entity.fuel === 0 && entity.fuelRemaining === 0) {
-      drawNoFuelMarker(ctx, entity.x * cellSize, entity.y * cellSize, entityW, entityH);
+      drawNoFuelMarker(ctx, entity.x * cellSize, screenY * cellSize, entityW, entityH);
     }
     if (entity.activeRecipe) {
       const hotSize = Math.min(entityW, entityH) * 0.4;
       ctx.fillStyle = '#f8b35d';
-      ctx.fillRect(entity.x * cellSize + entityW * 0.3, entity.y * cellSize + entityH * 0.3, hotSize, hotSize);
+      ctx.fillRect(entity.x * cellSize + entityW * 0.3, screenY * cellSize + entityH * 0.3, hotSize, hotSize);
     }
     return;
   }
@@ -142,7 +153,8 @@ function drawEntity(
     shouldFlip ? oppositeDirection(entity.direction) : undefined,
   );
   if (entity.type === 'burner_inserter' && entity.fuel === 0 && entity.fuelRemaining === 0) {
-    drawNoFuelMarker(ctx, entity.x * cellSize, entity.y * cellSize, cellSize, cellSize);
+    const screenY = worldToScreenRectY(entity.y, 1);
+    drawNoFuelMarker(ctx, entity.x * cellSize, screenY * cellSize, cellSize, cellSize);
   }
 }
 
@@ -205,7 +217,7 @@ export class CanvasRenderer {
     const playerInset = cellSize * 0.12;
     ctx.fillRect(
       state.player.x * cellSize + playerInset,
-      state.player.y * cellSize + playerInset,
+      worldToScreenY(state.player.y) * cellSize + playerInset,
       cellSize - playerInset * 2,
       cellSize - playerInset * 2,
     );

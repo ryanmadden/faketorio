@@ -48,7 +48,7 @@ export function tickDrill(state: GameState, drill: BurnerMiningDrill): void {
       pushAlert(
         state,
         "output_blocked",
-        "Drill output is blocked. Place a transport belt, furnace, or chest on the drill's output port.",
+        "The drill cannot output mined resources, either because there is no belt, furnace, or chest on its output square, or because the output entity is full.",
         { entityId: drill.id, pos: [drill.x, drill.y] }
       );
     }

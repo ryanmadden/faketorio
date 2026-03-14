@@ -10,7 +10,8 @@ dotenv.config();
 
 const PORT = Number(process.env.AGENT_SERVER_PORT ?? 8787);
 const RUNS_DIR = path.resolve(process.cwd(), "runs");
-const OBJECTIVE_TEXT = "Produce 4 iron plates per second.";
+const OBJECTIVE_TEXT =
+  "Produce at least 4 iron plates per second (5s rolling average).";
 const PROMPT_VERSION = "v1";
 const RUN_END_GRACE_MS = 2 * 60 * 1000;
 
@@ -129,37 +130,55 @@ function endSession(session) {
 function gameRulesPrompt() {
   return [
     "You are an autonomous agent controlling a player in a base-building/automation game.",
-    "Use your tools to place entities and supply them with the required resources to automate production and achieve the objective.",
+    "Place entities and supply them with the required resources to automate production and achieve the objective.",
+    "While you can manually mine resources and insert items, efficient production can only be achieved by scaling with automation using entities.",
     "Do not wait for user input or ask the user questions (your messages are not visible to anyone). You must always act auotonomously until the objective is complete.",
     "The only stop signals are when you receive a 'run_finalized' message or a 'bridge_timeout' message.",
     `Your objective: ${OBJECTIVE_TEXT}`,
-    "Tools available: runActions, wait, waitForIdle.",
-    "All gameplay actions must be batched via runActions; use wait/waitForIdle only when needed.",
-    "Action tools execute immediately and block until complete (or timeout).",
+    "Tools available: runActions, wait, waitForIdle, getAreaTiles, getGameStatus, inspectEntity, getEntityGraph.",
+    "Use runActions to execute batches of actions in sequence. Use the other tools to learn about the world state and debug your factory.",
+    "Use getAreaTiles for blocked/resource coordinates, inspectEntity for single-entity internals, getEntityGraph for topology, and getGameStatus for high-level progress.",
     "When you call tools, say what your goal is and what you expect to achieve with the tool call in your reasoning.",
     "World rules:",
-    "- The world is a 2D grid of tiles, 100x100 in size.",
-    "- (0,0) is the top-left corner. X increases to the right, Y increases downward.",
+    "- The world is a 2D grid of tiles, 50x50 in size.",
+    "- (0,0) is the bottom-left corner. X increases to the right, Y increases upward.",
     "- Tick rate is 10 ticks/second.",
-    "- Player movement and placement happen over ticks.",
     "- There are five tile types: empty, water, iron, coal, and stone.",
     "- Coal, iron ore, and stone ore can be mined from resource tiles manually or with burner mining drills.",
+    "- Burner mining drills produce one resource every 12 ticks and consume one coal every 40 ticks while active.",
     "- The mineResource action can mine 1 to 5 items manually from a resource tile. Each item takes 5 ticks.",
     "- mineResource tool responses report what item(s) were added to inventory and how many.",
     "- Burner mining drills, burner inserters, and stone furnaces require coal as fuel. After you place one of these entites, use insertItem to insert coal to power it. Each coal provides 40 ticks of operation.",
-    "- Place burner mining drills on resource tiles and insert coal to automate mining of that resource (1 item per 10 ticks).",
-    "- Burner mining drills must have a transport belt or furnace chest on their output port tile to output mined resources.",
+    "- Burner mining drills will output mined resources onto a transport belt, a stone furnace, or an iron chest on their output port tile.",
     "- Place burner inserters and insert coal to move items between belts, drills, furnaces, and chests.",
+    "- Burner inserters can insert items from any side; there is no specific 'input port' for drills, furances, or chests.",
     "- Burner inserters pick up from their input port (the tile in the inserter's direction) and place into their output port (the opposite tile).",
     "- Place stone furnaces and insert coal and iron ore to produce iron plates (1 plate per 10 ticks).",
     "- Transport belts move items along their direction and do not require fuel.",
     "- Place many transport belts on adjacent squares to form chains that will move items longer distances.",
-    "- Burner mining drills and stoen furnaces have a 2x2 footprint. Transport belts and inserters have a 1x1 footprint.",
+    "- Transport belts cannot insert items into drills, furnaces, or chests directly. Use burner inserters to move items between belts and entities.",
+    "- Burner mining drills and stone furnaces have a 2x2 footprint (i.e. a single drill occupies four tiles). Transport belts and inserters have a 1x1 footprint.",
     "- Existing entities and water will block placement of new entities.",
-    "- Preferred reads: use getAreaTiles for blocked/resource coordinates, inspectEntity for single-entity internals, getEntityGraph for topology, and getStatus for high-level progress.",
-    "- describeArea and getEntityPorts are secondary summary/debug reads; avoid calling them repeatedly.",
-    "Tip: Set up a drill, transport belt, inserter, and furnace in a chain to get started mining and smelting.",
-    "Tip: Belts cannot output directly into furnaces, but inserters can pick up from belts and place into furnaces.",
+    "Entity placement examples:",
+    "- Effective: drill outputs directly into furnace",
+    "  - Drill at (12,26) facing right",
+    "  - Furance at (14,26) facing up",
+    "- Effective: drill outputs onto belt, belt feeds into furnace",
+    "  - Drill at (15,15) facing up",
+    "  - Belt at (16,17) facing up",
+    "  - Belt at (16,18) facing up",
+    "  - Inserter at (16,19) facing down",
+    "  - Furnace at (16,20) facing up",
+    "- Useless: drill outputs onto belt, but no inserter to move items into furnace",
+    "  - Drill at (12,26) facing right",
+    "  - Belt at (14,26) facing right",
+    "  - Furnace at (15,26) facing up",
+    "- Useless: inserter is facing backwards and cannot pick up items from belt",
+    "  - Drill at (25,30) facing left",
+    "  - Belt at (24,30) facing left",
+    "  - Belt at (23,30) facing left",
+    "  - Inserter at (22,30) facing left",
+    "  - Furnace at (20,30) facing up",
   ].join("\n");
 }
 
@@ -232,7 +251,7 @@ function makePlannerTools(observation, session) {
         action,
         timeoutTicks: actionTimeoutTicks,
       },
-      Math.max(60000, actionTimeoutTicks * 120)
+      Math.max(90000, actionTimeoutTicks * 120)
     );
     return JSON.stringify(result ?? { ok: false, error: "bridge_no_result" });
   };
@@ -245,17 +264,25 @@ function makePlannerTools(observation, session) {
         actions,
         timeoutTicks: actionTimeoutTicks,
       },
-      Math.max(60000, actionTimeoutTicks * 120)
+      Math.max(90000, actionTimeoutTicks * 120)
+    );
+    return JSON.stringify(result ?? { ok: false, error: "bridge_no_result" });
+  };
+
+  const runRead = async (read, args) => {
+    const result = await requestBridge(
+      session,
+      {
+        kind: "read",
+        read,
+        args,
+      },
+      60000
     );
     return JSON.stringify(result ?? { ok: false, error: "bridge_no_result" });
   };
 
   const actionSchema = z.discriminatedUnion("op", [
-    z.object({
-      op: z.literal("movePlayerTo"),
-      x: z.number().int(),
-      y: z.number().int(),
-    }),
     z.object({
       op: z.literal("mineResource"),
       x: z.number().int(),
@@ -323,6 +350,40 @@ function makePlannerTools(observation, session) {
       description: "Wait until the player command queue is idle",
       parameters: z.object({}),
       execute: async () => runAction({ op: "waitForIdle" }),
+    }),
+    tool({
+      name: "getAreaTiles",
+      description:
+        "Read water/resource/occupied tile clusters within an area rectangle.",
+      parameters: z.object({
+        x: z.number().int(),
+        y: z.number().int(),
+        w: z.number().int(),
+        h: z.number().int(),
+      }),
+      execute: async ({ x, y, w, h }) =>
+        runRead("getAreaTiles", { x, y, w, h }),
+    }),
+    tool({
+      name: "getGameStatus",
+      description: "Read high-level status for the current run.",
+      parameters: z.object({}),
+      execute: async () => runRead("getStatus", {}),
+    }),
+    tool({
+      name: "inspectEntity",
+      description: "Read a single entity's internal state by tile position.",
+      parameters: z.object({
+        x: z.number().int(),
+        y: z.number().int(),
+      }),
+      execute: async ({ x, y }) => runRead("inspectEntity", { x, y }),
+    }),
+    tool({
+      name: "getEntityGraph",
+      description: "Read the entity connection graph.",
+      parameters: z.object({}),
+      execute: async () => runRead("getEntityGraph", {}),
     }),
   ];
 }
@@ -460,7 +521,7 @@ const server = http.createServer(async (req, res) => {
 
         const timeoutMs = Math.max(
           1000,
-          Math.min(60000, Number(url.searchParams.get("timeoutMs") ?? 60000))
+          Math.min(90000, Number(url.searchParams.get("timeoutMs") ?? 90000))
         );
         const request = await withTimeout(
           new Promise((resolve) => {

@@ -8,10 +8,10 @@ export interface EntityPortGeometry {
 }
 
 function drillOutputPort(x: number, y: number, direction: Direction): Position {
-  // 2x2 drill output mapping anchored at top-left tile.
-  if (direction === 'up') return { x: x + 1, y: y - 1 };
+  // 2x2 drill output mapping anchored at bottom-left tile.
+  if (direction === 'up') return { x: x + 1, y: y + 2 };
   if (direction === 'right') return { x: x + 2, y: y + 1 };
-  if (direction === 'down') return { x, y: y + 2 };
+  if (direction === 'down') return { x, y: y - 1 };
   return { x: x - 1, y };
 }
 
@@ -71,7 +71,7 @@ export function getEntityPorts(entity: Entity): EntityPortGeometry {
 export function defaultPortRulesText(): string[] {
   return [
     'burner_mining_drill (2x2): output port is outside the footprint and depends on direction.',
-    'burner_mining_drill up -> (x+1,y-1), right -> (x+2,y+1), down -> (x,y+2), left -> (x-1,y).',
+    'burner_mining_drill up -> (x+1,y+2), right -> (x+2,y+1), down -> (x,y-1), left -> (x-1,y).',
     'burner_inserter (1x1): input from front tile, output to back tile.',
     'transport_belt (1x1): input is on the belt tile itself, output is the front tile.',
   ];

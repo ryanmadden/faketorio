@@ -161,12 +161,9 @@ export interface AgentBridgeActionResult {
 
 export interface AgentBridgeBatchResult {
   ok: boolean;
-  status: 'executed_success' | 'executed_failed' | 'timeout';
   tickStart: number;
   tickEnd: number;
   alerts?: unknown[];
-  reasonCode?: AgentActionReasonCode;
-  message?: string;
   value?: unknown;
 }
 

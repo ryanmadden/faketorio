@@ -186,9 +186,9 @@ export function inBounds(x: number, y: number): boolean {
 }
 
 export function directionDelta(direction: Direction): Position {
-  if (direction === 'up') return { x: 0, y: -1 };
+  if (direction === 'up') return { x: 0, y: 1 };
   if (direction === 'right') return { x: 1, y: 0 };
-  if (direction === 'down') return { x: 0, y: 1 };
+  if (direction === 'down') return { x: 0, y: -1 };
   return { x: -1, y: 0 };
 }
 

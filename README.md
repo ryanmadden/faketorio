@@ -22,6 +22,7 @@ Minimal fake Factorio-style sandbox written in TypeScript for automated play exp
 - Always-visible inventory and production panel to the right of the map.
 - Player walks at 1 tile per tick for movement/build commands.
 - Building is limited to a 10-tile place radius around the player.
+- Coordinates are y-up: (0,0) is bottom-left, y increases upward.
 
 ## Quick Start
 
